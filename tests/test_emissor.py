@@ -158,6 +158,67 @@ class TestXmlDps(unittest.TestCase):
         self.assertEqual(xml.findtext(f".//{{{m.NS}}}tpRetISSQN"), "2")
 
 
+class RespostaFalsa:
+    def __init__(self, status: int, conteudo: bytes = b""):
+        self.status_code, self.content = status, conteudo
+
+
+class SessaoFalsa:
+    """Devolve as respostas na ordem; uma exceção na lista é lançada."""
+
+    def __init__(self, respostas):
+        self.respostas, self.chamadas = list(respostas), 0
+
+    def get(self, url, timeout):
+        self.chamadas += 1
+        r = self.respostas.pop(0)
+        if isinstance(r, Exception):
+            raise r
+        return r
+
+
+class TestDownloadPdf(unittest.TestCase):
+    def setUp(self):
+        import tempfile
+        self.pasta = Path(tempfile.mkdtemp())
+        self.destino = self.pasta / "nota.pdf"
+        self.esperas = []
+
+    def baixar(self, sessao, tentativas=4):
+        import contextlib
+        import io
+        with contextlib.redirect_stdout(io.StringIO()):
+            return m.baixar_pdf(sessao, "https://adn/danfse/x", self.destino,
+                                tentativas=tentativas, espera=7, dormir=self.esperas.append)
+
+    def test_tenta_de_novo_ate_o_pdf_ficar_pronto(self):
+        import requests
+        sessao = SessaoFalsa([RespostaFalsa(404), requests.ConnectionError("rede"),
+                              RespostaFalsa(200, b"%PDF-1.7 ...")])
+        self.assertTrue(self.baixar(sessao))
+        self.assertEqual(sessao.chamadas, 3)
+        self.assertEqual(self.esperas, [7, 7])
+        self.assertEqual(self.destino.read_bytes(), b"%PDF-1.7 ...")
+
+    def test_desiste_depois_do_limite(self):
+        sessao = SessaoFalsa([RespostaFalsa(404)] * 4)
+        self.assertFalse(self.baixar(sessao))
+        self.assertEqual(sessao.chamadas, 4)
+        self.assertEqual(len(self.esperas), 3)  # não espera depois da última
+        self.assertFalse(self.destino.exists())
+
+    def test_erro_de_permissao_nao_repete(self):
+        sessao = SessaoFalsa([RespostaFalsa(403)])
+        self.assertFalse(self.baixar(sessao))
+        self.assertEqual(sessao.chamadas, 1)
+        self.assertEqual(self.esperas, [])
+
+    def test_resposta_200_que_nao_e_pdf_repete(self):
+        sessao = SessaoFalsa([RespostaFalsa(200, b"<html>"), RespostaFalsa(200, b"%PDF")])
+        self.assertTrue(self.baixar(sessao))
+        self.assertEqual(sessao.chamadas, 2)
+
+
 class TestLinhaDeComando(unittest.TestCase):
     def test_sem_comando_vira_emitir(self):
         args = m.criar_parser().parse_args(m.preparar_argv(["--mes", "11/2026", "--valor", "10.00"]))

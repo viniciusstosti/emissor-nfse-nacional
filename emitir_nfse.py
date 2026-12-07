@@ -41,6 +41,7 @@ import shutil
 import string
 import sys
 import tempfile
+import time
 import unicodedata
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
@@ -78,6 +79,8 @@ NS = "http://www.sped.fazenda.gov.br/nfse"
 VERSAO_APLICATIVO = "emissor-nfse-2.0"
 FUSO_BR = timezone(timedelta(hours=-3))
 CONTA_KEYRING = "nfse"
+PDF_TENTATIVAS = 6         # tentativas de baixar o PDF logo após a emissão
+PDF_ESPERA_SEGUNDOS = 15   # intervalo entre as tentativas
 USER_AGENT = "emissor-nfse (+https://www.nfse.gov.br)"
 
 AMBIENTES = {
@@ -735,6 +738,36 @@ class SessaoMTLS:
             shutil.rmtree(self.dir, ignore_errors=True)
 
 
+def baixar_pdf(sessao: requests.Session, url: str, destino: Path,
+               tentativas: int = PDF_TENTATIVAS, espera: int = PDF_ESPERA_SEGUNDOS,
+               dormir=time.sleep) -> bool:
+    """Baixa o DANFSe. A nota chega ao ADN (que gera o PDF) alguns instantes depois de
+    autorizada, então um 404 logo após a emissão é normal: espera e tenta de novo."""
+    motivo = ""
+    try:
+        for tentativa in range(1, tentativas + 1):
+            try:
+                resp = sessao.get(url, timeout=90)
+                if resp.status_code == 200 and resp.content[:4] == b"%PDF":
+                    destino.write_bytes(resp.content)
+                    ok(f"PDF salvo em {destino}")
+                    return True
+                motivo = f"HTTP {resp.status_code}"
+                if resp.status_code in (400, 401, 403):  # não adianta repetir
+                    break
+            except requests.RequestException as exc:
+                motivo = str(exc)
+            if tentativa < tentativas:
+                aviso(f"PDF ainda não disponível ({motivo}). "
+                      f"Nova tentativa em {espera} s ({tentativa + 1}/{tentativas})...")
+                dormir(espera)
+    except KeyboardInterrupt:
+        motivo = "download interrompido"
+    aviso(f"Não consegui baixar o PDF ({motivo}). A nota foi emitida normalmente: "
+          "baixe o PDF pelo portal (Notas emitidas > PDF) daqui a alguns minutos.")
+    return False
+
+
 def descompactar(b64: str) -> str:
     return gzip.decompress(base64.b64decode(b64)).decode("utf-8")
 
@@ -1377,16 +1410,7 @@ def cmd_emitir(args) -> None:
             ok(f"NFS-e número {m.group(1) if m else '?'} salva em nfse.xml")
 
         passo(6, "Baixando o PDF (DANFSe)")
-        try:
-            pdf = sessao.get(f"{amb['adn']}/danfse/{chave_acesso}", timeout=90)
-            if pdf.status_code == 200 and pdf.content[:4] == b"%PDF":
-                (saida / f"NFSe_{chave_acesso}.pdf").write_bytes(pdf.content)
-                ok(f"PDF salvo em {saida}/NFSe_{chave_acesso}.pdf")
-            else:
-                aviso(f"O serviço de PDF respondeu HTTP {pdf.status_code}. "
-                      "Baixe o PDF pelo portal (Notas emitidas > PDF).")
-        except requests.RequestException as exc:
-            aviso(f"Não consegui baixar o PDF ({exc}). Baixe pelo portal.")
+        baixar_pdf(sessao, f"{amb['adn']}/danfse/{chave_acesso}", saida / f"NFSe_{chave_acesso}.pdf")
 
     print("\n" + "=" * 72)
     print(f" Concluído. Arquivos em: {saida}")

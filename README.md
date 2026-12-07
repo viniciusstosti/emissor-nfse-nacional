@@ -335,6 +335,7 @@ consultar, baixar o XML e o PDF, cancelar ou substituir uma nota.
 | `Certificado vencido` | Renove o certificado A1 e troque o arquivo em `dados/certificado/`. |
 | `A Sefin recusou a DPS: Exxxx ...` | Leia a descrição do erro. A numeração **não** avança: corrija e rode de novo. Os códigos de erro estão nos anexos da [documentação técnica](https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/documentacao-atual). |
 | `E1235` (falha de esquema) | O emissor tenta outro leiaute sozinho. Se todos falharem, a Sefin publicou um leiaute novo: veja [Contribuindo](#contribuindo). |
+| `Não consegui baixar o PDF` / a nota não aparece no portal | A nota foi emitida (a chave de acesso e o `nfse.xml` estão salvos). O PDF e a lista "Notas emitidas" vêm de outro sistema da Receita, que recebe a nota alguns minutos depois. O emissor tenta baixar o PDF por cerca de 1 minuto. Se não conseguir, baixe pelo portal mais tarde. |
 | `Falha de comunicação` | A DPS pode ou não ter sido processada. **Antes de tentar de novo**, confira no portal se a nota apareceu. |
 | O macOS pede permissão para acessar o Chaves | Clique em **Permitir sempre** para o Python do `.venv` ler a senha guardada. |
 
