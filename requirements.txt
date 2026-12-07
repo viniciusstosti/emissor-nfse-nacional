@@ -1,0 +1,5 @@
+cryptography>=42
+lxml>=5.0
+signxml>=4.0
+requests>=2.31
+keyring>=24

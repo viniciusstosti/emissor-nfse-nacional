@@ -1,0 +1,21 @@
+{
+  "cpf_cnpj": "12345678909",
+  "nome": "FULANO DE TAL",
+  "endereco": {
+    "codigo_municipio_ibge": "3304557",
+    "cep": "20040002",
+    "logradouro": "AVENIDA RIO BRANCO",
+    "numero": "1",
+    "complemento": "",
+    "bairro": "CENTRO"
+  },
+  "servico": {
+    "codigo_tributacao_nacional": "010601",
+    "codigo_tributacao_municipal": "",
+    "codigo_nbs": "115011000",
+    "descricao_modelo": "PRESTAÇÃO DE SERVIÇOS DE CONSULTORIA EM INFORMÁTICA. MÊS DE REFERÊNCIA: {mes_referencia}",
+    "valor_padrao": "",
+    "dia_vencimento": null,
+    "iss_retido": false
+  }
+}

@@ -1,0 +1,22 @@
+{
+  "cpf_cnpj": "11222333000181",
+  "razao_social": "EMPRESA EXEMPLO SERVICOS DE TI LTDA",
+  "email": "contato@empresaexemplo.com.br",
+  "telefone": "11999990000",
+  "codigo_municipio_ibge": "3550308",
+  "tributacao": {
+    "opcao_simples_nacional": "3",
+    "regime_apuracao_simples": "1",
+    "aliquota_simples_nacional": "6.00",
+    "regime_especial_tributacao": "0",
+    "pis_cofins_cst": "00",
+    "pis_cofins_csll_retencao": "0"
+  },
+  "certificado": {
+    "arquivo": "certificado/meu-certificado.pfx",
+    "senha_keychain_servico": "nfse-11222333000181"
+  },
+  "dps": {
+    "serie": "1"
+  }
+}

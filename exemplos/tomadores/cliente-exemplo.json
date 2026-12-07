@@ -1,0 +1,22 @@
+{
+  "cpf_cnpj": "12345678000195",
+  "nome": "CLIENTE EXEMPLO TECNOLOGIA LTDA",
+  "email": "financeiro@clienteexemplo.com.br",
+  "endereco": {
+    "codigo_municipio_ibge": "3550308",
+    "cep": "01310100",
+    "logradouro": "AVENIDA PAULISTA",
+    "numero": "1000",
+    "complemento": "CONJUNTO 101",
+    "bairro": "BELA VISTA"
+  },
+  "servico": {
+    "codigo_tributacao_nacional": "010701",
+    "codigo_tributacao_municipal": "",
+    "codigo_nbs": "115080000",
+    "descricao_modelo": "PRESTAÇÃO DE SERVIÇOS DE MANUTENÇÃO DE PROGRAMAS. MÊS DE REFERÊNCIA: {mes_referencia}. VALOR: R$ {valor_formatado}. VENCIMENTO: {vencimento}",
+    "valor_padrao": "2500.00",
+    "dia_vencimento": 10,
+    "iss_retido": false
+  }
+}

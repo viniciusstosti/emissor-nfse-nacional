@@ -1,0 +1,28 @@
+# ------------------------------------------------------------------
+# DADOS PESSOAIS: nunca versionar.
+# dados/ guarda prestador, tomadores, certificado A1, numeração e notas emitidas.
+# ------------------------------------------------------------------
+dados/
+
+# Certificados e chaves em qualquer lugar do projeto
+*.pfx
+*.p12
+*.pem
+*.key
+
+# Notas geradas fora de dados/ (versões antigas do emissor)
+saida/
+config.json
+estado.json
+
+# Python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Sistema / editores
+.DS_Store
+.idea/
+.vscode/
