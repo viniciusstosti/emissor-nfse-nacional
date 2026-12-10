@@ -107,11 +107,20 @@ AMBIENTES = {
 #   anterior       : esquemas v1.01 de 09/02/2026
 #   nt009_20261020 : NT 009 -> finNFSe obrigatório em infDPS; cNBS antes de xDescServ
 #   nt009_20261124 : idem + indDest obrigatório em infDPS (logo depois do tomador)
-LEIAUTES_POR_AMBIENTE = {
-    "homologacao": ["nt009_20261124", "nt009_20261020"],
-    "producao": ["nt009_20261020", "nt009_20261124", "anterior"],
+#   v102_20261208  : pacote oficial 1.02 (SefinNacional 1.8.0): igual ao nt009_20261124,
+#                    mas o atributo versao da DPS passa a ser 1.02
+# Cada leiaute diz: versão da DPS, arquivo XSD (em schemas/<leiaute>/) e as regras de montagem.
+LEIAUTES_INFO = {
+    "anterior":       {"versao": "1.01", "xsd": "DPS_v1.01.xsd", "nt009": False, "indDest": False},
+    "nt009_20261020": {"versao": "1.01", "xsd": "DPS_v1.01.xsd", "nt009": True, "indDest": False},
+    "nt009_20261124": {"versao": "1.01", "xsd": "DPS_v1.01.xsd", "nt009": True, "indDest": True},
+    "v102_20261208":  {"versao": "1.02", "xsd": "DPS_v1.02.xsd", "nt009": True, "indDest": True},
 }
-LEIAUTES = ["anterior", "nt009_20261020", "nt009_20261124"]
+LEIAUTES = list(LEIAUTES_INFO)
+LEIAUTES_POR_AMBIENTE = {
+    "homologacao": ["v102_20261208", "nt009_20261124", "nt009_20261020"],
+    "producao": ["nt009_20261020", "nt009_20261124", "anterior", "v102_20261208"],
+}
 
 MESES = [
     "JANEIRO", "FEVEREIRO", "MARÇO", "ABRIL", "MAIO", "JUNHO",
@@ -553,7 +562,8 @@ def sub(pai, nome: str, texto: str | None = None):
 
 def montar_dps(prestador: dict, tomador: dict, ambiente: str, numero: int, emissao: datetime,
                descricao: str, valor: Decimal, leiaute: str) -> tuple[etree._Element, str]:
-    nt009 = leiaute.startswith("nt009")
+    regras = LEIAUTES_INFO[leiaute]
+    nt009 = regras["nt009"]
     doc_prest = prestador["cpf_cnpj"]
     trib = prestador["tributacao"]
     serv = tomador["servico"]
@@ -569,7 +579,7 @@ def montar_dps(prestador: dict, tomador: dict, ambiente: str, numero: int, emiss
         + str(numero).zfill(15)                       # número (15)
     )
 
-    raiz = etree.Element(f"{{{NS}}}DPS", nsmap={None: NS}, versao="1.01")
+    raiz = etree.Element(f"{{{NS}}}DPS", nsmap={None: NS}, versao=regras["versao"])
     inf = sub(raiz, "infDPS")
     inf.set("Id", id_dps)
 
@@ -619,7 +629,7 @@ def montar_dps(prestador: dict, tomador: dict, ambiente: str, numero: int, emiss
     if tomador.get("email"):
         sub(t, "email", tomador["email"])
 
-    if leiaute == "nt009_20261124":
+    if regras["indDest"]:
         sub(inf, "indDest", "0")   # 0 = o destinatário é o próprio tomador
 
     # Serviço
@@ -685,7 +695,7 @@ def conferir_assinatura(xml_bytes: bytes, cert) -> None:
 
 
 def validar_xsd(xml: etree._Element, leiaute: str) -> None:
-    schema = etree.XMLSchema(etree.parse(str(PASTA / "schemas" / leiaute / "DPS_v1.01.xsd")))
+    schema = etree.XMLSchema(etree.parse(str(PASTA / "schemas" / leiaute / LEIAUTES_INFO[leiaute]["xsd"])))
     if not schema.validate(xml):
         erros = "\n".join(f"   - linha {e.line}: {e.message}" for e in schema.error_log)
         falha(f"O XML não passou na validação do XSD oficial ({leiaute}):\n{erros}")

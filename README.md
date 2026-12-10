@@ -363,16 +363,24 @@ Para enviar código:
    ```
 3. Abra um *pull request* explicando o que mudou e por quê.
 
-**Novo leiaute da Sefin?** Crie uma pasta em `schemas/<nome>` com os XSD do pacote oficial,
-inclua o nome em `LEIAUTES` / `LEIAUTES_POR_AMBIENTE` e trate as diferenças em `montar_dps()`
-no `emitir_nfse.py`.
+**Novo leiaute da Sefin?** Quando a Sefin troca o pacote de esquemas, a recusa vem como `E1235`
+(por exemplo, `The 'versao' attribute is invalid`). Para incluir o pacote novo:
+
+1. Baixe o pacote oficial na página da
+   [produção restrita](https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/producao-restrita)
+   e copie os XSD para `schemas/<nome>/`.
+2. Acrescente o leiaute em `LEIAUTES_INFO` (versão da DPS, arquivo XSD e regras) e em
+   `LEIAUTES_POR_AMBIENTE` no `emitir_nfse.py`. Se a estrutura mudou, trate a diferença em `montar_dps()`.
+3. Acrescente um teste em `tests/test_emissor.py` validando a DPS no XSD novo.
 
 ## Licença e créditos
 
 O código deste projeto está sob a licença [MIT](LICENSE).
 
 - Os esquemas XSD em `schemas/` são documentos técnicos oficiais do Sistema Nacional NFS-e. Os da
-  NT 009 foram obtidos no projeto open source
+  versão 1.02 (`schemas/v102_20261208/`) vêm do
+  [pacote oficial de 08/12/2026](https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/producao-restrita).
+  Os da NT 009 foram obtidos no projeto open source
   [iurijw/emissor-em-planilha](https://github.com/iurijw/emissor-em-planilha), que os copiou dos
   pacotes oficiais da produção restrita (20/10/2026 e 24/11/2026) com um único ajuste no padrão da
   chave da NFS-e, que não é usado na DPS.

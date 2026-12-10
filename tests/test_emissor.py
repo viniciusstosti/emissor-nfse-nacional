@@ -151,6 +151,25 @@ class TestXmlDps(unittest.TestCase):
         self.assertEqual(xml.findtext(f".//{{{m.NS}}}indTotTrib"), "0")
         self.assertIsNone(xml.find(f".//{{{m.NS}}}regApTribSN"))
 
+    def test_leiaute_1_02(self):
+        """Pacote de 08/12/2026 (SefinNacional 1.8.0): mesma DPS do nt009_20261124, versão 1.02."""
+        self.assertIn("v102_20261208", m.LEIAUTES)
+        self.assertEqual(m.LEIAUTES_POR_AMBIENTE["homologacao"][0], "v102_20261208")
+        prestador = m.normalizar_prestador(ler(EXEMPLOS / "prestador.json"))
+        tomador = m.normalizar_tomador(ler(EXEMPLOS / "tomadores" / "cliente-exemplo.json"))
+        chave, cert = certificado_de_teste(prestador["cpf_cnpj"])
+        agora = datetime(2026, 12, 10, 10, 0, tzinfo=m.FUSO_BR)
+        xml, _ = m.gerar_dps_assinada(prestador, tomador, "homologacao", 5, agora, "SERVIÇO",
+                                      Decimal("10.00"), "v102_20261208", chave, cert)
+        self.assertEqual(etree.fromstring(xml).get("versao"), "1.02")
+
+        def sem_versao(leiaute):
+            raiz, _ = m.montar_dps(prestador, tomador, "homologacao", 5, agora, "SERVIÇO",
+                                   Decimal("10.00"), leiaute)
+            del raiz.attrib["versao"]
+            return etree.tostring(raiz)
+        self.assertEqual(sem_versao("v102_20261208"), sem_versao("nt009_20261124"))
+
     def test_iss_retido(self):
         tomador = ler(EXEMPLOS / "tomadores" / "cliente-exemplo.json")
         tomador["servico"]["iss_retido"] = True
