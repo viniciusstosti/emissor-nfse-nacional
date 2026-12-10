@@ -57,7 +57,7 @@ A cada mês, basta um comando:
 - **Homologação por padrão**: a nota real só sai com `--producao` e depois de você digitar `sim`.
 - **Troca automática de leiaute**: se a Sefin recusar o XML por esquema (erro E1235, nada é
   registrado), o emissor reenvia a mesma DPS no próximo leiaute (NT 009 / Reforma Tributária).
-- **Arquivos salvos**: DPS assinada, resposta da Sefin, XML da NFS-e e PDF (DANFSe).
+- **Arquivos salvos**: DPS assinada, resposta da Sefin e XML da NFS-e.
 - **Senha do certificado no cofre do sistema** (Chaves no macOS, Gerenciador de Credenciais no
   Windows, Secret Service no Linux). Ela nunca fica gravada em arquivo.
 
@@ -68,7 +68,7 @@ dados/prestador.json ─┐
                       ├─► monta a DPS (XML) ─► assina com o A1 ─► valida no XSD ─► envia (mTLS)
 dados/tomadores/x.json┘                                                              │
                                                                                      ▼
-              dados/saida/<ambiente>/<data>_DPS<n>_<cliente>/  ◄── XML da NFS-e + PDF (DANFSe)
+              dados/saida/<ambiente>/<data>_DPS<n>_<cliente>/  ◄── XML da NFS-e
 ```
 
 1. Lê o prestador e o tomador escolhido e monta a descrição do mês.
@@ -76,7 +76,8 @@ dados/tomadores/x.json┘                                                       
 3. Abre o certificado A1 (`.pfx`/`.p12`).
 4. Gera o XML da DPS (Declaração de Prestação de Serviço), assina e valida contra o XSD oficial.
 5. Envia para a Sefin Nacional autenticando com o certificado (mTLS).
-6. Salva tudo e baixa o PDF.
+6. Salva tudo. O PDF (DANFSe) é baixado pelo portal: a Receita suspendeu a API que gerava o PDF
+   em 03/08/2026 ([NT 008](https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/rtc/nt-008-se-cgnfse-danfse-20260714-v1-02.pdf)).
 
 ## Pré-requisitos
 
@@ -258,7 +259,6 @@ O emissor mostra um resumo e só envia depois que você digitar `sim`. Os arquiv
 | `dps_assinada.xml` | A declaração enviada, assinada. |
 | `resposta.json` | Resposta da Sefin (inclui a chave de acesso). |
 | `nfse.xml` | XML da NFS-e gerada. |
-| `NFSe_<chave>.pdf` | DANFSe (PDF da nota). |
 
 A numeração da DPS de cada ambiente fica em `dados/estado.json` e **só avança quando a nota é
 aceita**.
@@ -335,7 +335,8 @@ consultar, baixar o XML e o PDF, cancelar ou substituir uma nota.
 | `Certificado vencido` | Renove o certificado A1 e troque o arquivo em `dados/certificado/`. |
 | `A Sefin recusou a DPS: Exxxx ...` | Leia a descrição do erro. A numeração **não** avança: corrija e rode de novo. Os códigos de erro estão nos anexos da [documentação técnica](https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/documentacao-atual). |
 | `E1235` (falha de esquema) | O emissor tenta outro leiaute sozinho. Se todos falharem, a Sefin publicou um leiaute novo: veja [Contribuindo](#contribuindo). |
-| `Não consegui baixar o PDF` / a nota não aparece no portal | A nota foi emitida (a chave de acesso e o `nfse.xml` estão salvos). O PDF e a lista "Notas emitidas" vêm de outro sistema da Receita, que recebe a nota alguns minutos depois. O emissor tenta baixar o PDF por cerca de 1 minuto. Se não conseguir, baixe pelo portal mais tarde. |
+| A nota não aparece no portal logo após a emissão | A nota foi emitida (a chave de acesso e o `nfse.xml` estão salvos). A lista "Notas emitidas" vem de outro sistema da Receita, que recebe a nota alguns minutos depois. Atualize a página mais tarde. |
+| Onde está o PDF? | A Receita suspendeu a API de geração do PDF (DANFSe) em 03/08/2026 (NT 008). Baixe o PDF pelo portal, em **Notas emitidas**. |
 | `Falha de comunicação` | A DPS pode ou não ter sido processada. **Antes de tentar de novo**, confira no portal se a nota apareceu. |
 | O macOS pede permissão para acessar o Chaves | Clique em **Permitir sempre** para o Python do `.venv` ler a senha guardada. |
 
@@ -349,6 +350,8 @@ consultar, baixar o XML e o PDF, cancelar ou substituir uma nota.
   substituição. Para esses casos, use o [Emissor Nacional](https://www.nfse.gov.br/EmissorNacional).
 - Competência = data de emissão (prática recomendada para não emitir com data retroativa).
 - Só certificado A1 em arquivo. A3 (token/cartão) não é suportado.
+- O PDF (DANFSe) não é gerado pelo emissor: baixe pelo portal. A geração local, conforme a NT 008,
+  está nos planos.
 
 ## Contribuindo
 

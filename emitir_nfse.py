@@ -14,7 +14,7 @@ Seus dados ficam na pasta dados/ (fora do Git):
     dados/prestador.json          quem emite (você / sua empresa) e o certificado
     dados/tomadores/<apelido>.json  um arquivo por cliente, com o serviço padrão dele
     dados/estado.json             último número de DPS usado (criado automaticamente)
-    dados/saida/                  XML e PDF de cada nota emitida
+    dados/saida/                  XML de cada nota emitida
 
 O que a emissão faz, em ordem:
   1. Lê o prestador e o tomador escolhido e monta a descrição do mês.
@@ -22,7 +22,7 @@ O que a emissão faz, em ordem:
   3. Abre o certificado A1 (.pfx). A senha vem do cofre de senhas do sistema ou é digitada.
   4. Gera o XML da DPS, assina com o certificado e valida contra o XSD oficial.
   5. Envia para a Sefin Nacional (mTLS com o certificado).
-  6. Salva a DPS assinada, a resposta, o XML da NFS-e e o PDF (DANFSe).
+  6. Salva a DPS assinada, a resposta e o XML da NFS-e (o PDF fica no portal).
 
 Nada é enviado sem a sua confirmação no Terminal.
 """
@@ -41,7 +41,6 @@ import shutil
 import string
 import sys
 import tempfile
-import time
 import unicodedata
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
@@ -79,8 +78,6 @@ NS = "http://www.sped.fazenda.gov.br/nfse"
 VERSAO_APLICATIVO = "emissor-nfse-2.0"
 FUSO_BR = timezone(timedelta(hours=-3))
 CONTA_KEYRING = "nfse"
-PDF_TENTATIVAS = 6         # tentativas de baixar o PDF logo após a emissão
-PDF_ESPERA_SEGUNDOS = 15   # intervalo entre as tentativas
 USER_AGENT = "emissor-nfse (+https://www.nfse.gov.br)"
 
 AMBIENTES = {
@@ -748,36 +745,6 @@ class SessaoMTLS:
             shutil.rmtree(self.dir, ignore_errors=True)
 
 
-def baixar_pdf(sessao: requests.Session, url: str, destino: Path,
-               tentativas: int = PDF_TENTATIVAS, espera: int = PDF_ESPERA_SEGUNDOS,
-               dormir=time.sleep) -> bool:
-    """Baixa o DANFSe. A nota chega ao ADN (que gera o PDF) alguns instantes depois de
-    autorizada, então um 404 logo após a emissão é normal: espera e tenta de novo."""
-    motivo = ""
-    try:
-        for tentativa in range(1, tentativas + 1):
-            try:
-                resp = sessao.get(url, timeout=90)
-                if resp.status_code == 200 and resp.content[:4] == b"%PDF":
-                    destino.write_bytes(resp.content)
-                    ok(f"PDF salvo em {destino}")
-                    return True
-                motivo = f"HTTP {resp.status_code}"
-                if resp.status_code in (400, 401, 403):  # não adianta repetir
-                    break
-            except requests.RequestException as exc:
-                motivo = str(exc)
-            if tentativa < tentativas:
-                aviso(f"PDF ainda não disponível ({motivo}). "
-                      f"Nova tentativa em {espera} s ({tentativa + 1}/{tentativas})...")
-                dormir(espera)
-    except KeyboardInterrupt:
-        motivo = "download interrompido"
-    aviso(f"Não consegui baixar o PDF ({motivo}). A nota foi emitida normalmente: "
-          "baixe o PDF pelo portal (Notas emitidas > PDF) daqui a alguns minutos.")
-    return False
-
-
 def descompactar(b64: str) -> str:
     return gzip.decompress(base64.b64decode(b64)).decode("utf-8")
 
@@ -1419,8 +1386,10 @@ def cmd_emitir(args) -> None:
             m = re.search(r"<nNFSe>(\d+)</nNFSe>", nfse_xml)
             ok(f"NFS-e número {m.group(1) if m else '?'} salva em nfse.xml")
 
-        passo(6, "Baixando o PDF (DANFSe)")
-        baixar_pdf(sessao, f"{amb['adn']}/danfse/{chave_acesso}", saida / f"NFSe_{chave_acesso}.pdf")
+    passo(6, "PDF (DANFSe)")
+    # A API de geração do DANFSe foi suspensa em 03/08/2026 (NT 008 SE/CGNFS-e v1.02).
+    print("      O PDF não é mais gerado pela Receita via API. Baixe pelo portal:")
+    print(f"      {amb['portal']}  >  Notas emitidas  >  PDF")
 
     print("\n" + "=" * 72)
     print(f" Concluído. Arquivos em: {saida}")
