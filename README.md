@@ -57,7 +57,11 @@ A cada mês, basta um comando:
 - **Homologação por padrão**: a nota real só sai com `--producao` e depois de você digitar `sim`.
 - **Troca automática de leiaute**: se a Sefin recusar o XML por esquema (erro E1235, nada é
   registrado), o emissor reenvia a mesma DPS no próximo leiaute (NT 009 / Reforma Tributária).
-- **Arquivos salvos**: DPS assinada, resposta da Sefin e XML da NFS-e.
+- **Arquivos salvos**: DPS assinada, resposta da Sefin, XML da NFS-e e o **PDF (DANFSe)**.
+- **PDF (DANFSe) gerado pelo próprio emissor**, a partir do XML da NFS-e, no modelo da
+  [NT 008](https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/rtc/nt-008-se-cgnfse-danfse-20260714-v1-02.pdf)
+  (a Receita suspendeu a API que gerava o PDF em 03/08/2026). O comando `danfse` gera o PDF de
+  notas já emitidas.
 - **Senha do certificado no cofre do sistema** (Chaves no macOS, Gerenciador de Credenciais no
   Windows, Secret Service no Linux). Ela nunca fica gravada em arquivo.
 
@@ -68,7 +72,7 @@ dados/prestador.json ─┐
                       ├─► monta a DPS (XML) ─► assina com o A1 ─► valida no XSD ─► envia (mTLS)
 dados/tomadores/x.json┘                                                              │
                                                                                      ▼
-              dados/saida/<ambiente>/<data>_DPS<n>_<cliente>/  ◄── XML da NFS-e
+              dados/saida/<ambiente>/<data>_DPS<n>_<cliente>/  ◄── XML da NFS-e ─► PDF (DANFSe)
 ```
 
 1. Lê o prestador e o tomador escolhido e monta a descrição do mês.
@@ -76,8 +80,9 @@ dados/tomadores/x.json┘                                                       
 3. Abre o certificado A1 (`.pfx`/`.p12`).
 4. Gera o XML da DPS (Declaração de Prestação de Serviço), assina e valida contra o XSD oficial.
 5. Envia para a Sefin Nacional autenticando com o certificado (mTLS).
-6. Salva tudo. O PDF (DANFSe) é baixado pelo portal: a Receita suspendeu a API que gerava o PDF
-   em 03/08/2026 ([NT 008](https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/rtc/nt-008-se-cgnfse-danfse-20260714-v1-02.pdf)).
+6. Salva tudo e gera o PDF (DANFSe) a partir do XML da NFS-e devolvido pela Sefin, conforme a
+   [NT 008](https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/rtc/nt-008-se-cgnfse-danfse-20260714-v1-02.pdf):
+   a Receita suspendeu em 03/08/2026 a API que gerava o PDF e passou essa tarefa para os emissores.
 
 ## Pré-requisitos
 
@@ -259,9 +264,37 @@ O emissor mostra um resumo e só envia depois que você digitar `sim`. Os arquiv
 | `dps_assinada.xml` | A declaração enviada, assinada. |
 | `resposta.json` | Resposta da Sefin (inclui a chave de acesso). |
 | `nfse.xml` | XML da NFS-e gerada. |
+| `NFSe_<chave>.pdf` | PDF da nota (DANFSe), gerado pelo emissor a partir do `nfse.xml`. |
 
 A numeração da DPS de cada ambiente fica em `dados/estado.json` e **só avança quando a nota é
 aceita**.
+
+### PDF (DANFSe) de notas já emitidas
+
+O PDF sai junto com cada emissão. Para gerar (ou gerar de novo) o PDF de uma nota já emitida,
+informe a pasta dela, só o nome da pasta ou o próprio `nfse.xml`:
+
+```bash
+./emitir.sh danfse dados/saida/producao/2026-12-05_DPS1_cliente-exemplo
+```
+
+```bash
+./emitir.sh danfse --todas
+```
+
+| Opção | Descrição |
+|---|---|
+| `NOTA ...` | Uma ou mais pastas de nota (ou arquivos `nfse.xml`). |
+| `--todas` | Gera o PDF de todas as notas em `dados/saida/`. |
+| `--cancelada` / `--substituida` | Acrescenta a marca d'água CANCELADA ou SUBSTITUÍDA (o emissor não consulta os eventos da nota: use quando você cancelou ou substituiu a nota no portal). |
+
+O PDF segue o modelo do Anexo I da NT 008: uma página A4 em retrato, QR Code para a consulta
+pública e, em homologação, a expressão **NFS-e SEM VALIDADE JURÍDICA**. Ele mostra só o que está
+no XML da NFS-e; campos vazios aparecem com um traço. O nome do município do tomador vem do
+próprio XML ou, quando o XML só traz o código IBGE, da
+[API de localidades do IBGE](https://servicodados.ibge.gov.br/api/docs/localidades) (só o código é
+enviado; sem internet, o PDF mostra o código). A logomarca oficial da NFS-e é opcional: salve-a
+como `recursos/logo-nfse.png`; sem ela, o cabeçalho escreve "NFS-e" em texto.
 
 ## Onde encontrar cada dado
 
@@ -323,6 +356,8 @@ consultar, baixar o XML e o PDF, cancelar ou substituir uma nota.
   apagada logo depois.
 - As consultas de preenchimento automático enviam **apenas** o CNPJ (BrasilAPI) ou o CEP (ViaCEP),
   e só se você confirmar. CPF nunca é consultado.
+- Para o PDF, o emissor só consulta o IBGE quando precisa do nome de um município que não está no
+  XML, e envia apenas o código do município.
 - Faça backup da pasta `dados/`: ela tem a numeração das DPS e as notas emitidas.
 
 ## Solução de problemas
@@ -336,7 +371,9 @@ consultar, baixar o XML e o PDF, cancelar ou substituir uma nota.
 | `A Sefin recusou a DPS: Exxxx ...` | Leia a descrição do erro. A numeração **não** avança: corrija e rode de novo. Os códigos de erro estão nos anexos da [documentação técnica](https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/documentacao-atual). |
 | `E1235` (falha de esquema) | O emissor tenta outro leiaute sozinho. Se todos falharem, a Sefin publicou um leiaute novo: veja [Contribuindo](#contribuindo). |
 | A nota não aparece no portal logo após a emissão | A nota foi emitida (a chave de acesso e o `nfse.xml` estão salvos). A lista "Notas emitidas" vem de outro sistema da Receita, que recebe a nota alguns minutos depois. Atualize a página mais tarde. |
-| Onde está o PDF? | A Receita suspendeu a API de geração do PDF (DANFSe) em 03/08/2026 (NT 008). Baixe o PDF pelo portal, em **Notas emitidas**. |
+| Onde está o PDF? | Na pasta da nota, como `NFSe_<chave>.pdf`. A Receita suspendeu a API de geração do PDF (DANFSe) em 03/08/2026 (NT 008), por isso o próprio emissor gera o PDF. Notas emitidas antes desta versão não têm PDF: rode `./emitir.sh danfse --todas`. |
+| `Não consegui gerar o PDF` | A nota foi emitida normalmente. Rode `./emitir.sh danfse <pasta da nota>`. Se o erro disser que falta o `reportlab`, rode pelo `./emitir.sh`, que instala as dependências. |
+| O município aparece como código no PDF | Não foi possível consultar o IBGE (sem internet). Gere o PDF de novo depois com `./emitir.sh danfse <pasta da nota>`. |
 | `Falha de comunicação` | A DPS pode ou não ter sido processada. **Antes de tentar de novo**, confira no portal se a nota apareceu. |
 | O macOS pede permissão para acessar o Chaves | Clique em **Permitir sempre** para o Python do `.venv` ler a senha guardada. |
 
@@ -350,8 +387,8 @@ consultar, baixar o XML e o PDF, cancelar ou substituir uma nota.
   substituição. Para esses casos, use o [Emissor Nacional](https://www.nfse.gov.br/EmissorNacional).
 - Competência = data de emissão (prática recomendada para não emitir com data retroativa).
 - Só certificado A1 em arquivo. A3 (token/cartão) não é suportado.
-- O PDF (DANFSe) não é gerado pelo emissor: baixe pelo portal. A geração local, conforme a NT 008,
-  está nos planos.
+- O PDF (DANFSe) não traz o canhoto (opcional na NT 008) e só tem a marca d'água de
+  cancelada/substituída quando você pede (`--cancelada` / `--substituida`).
 
 ## Contribuindo
 

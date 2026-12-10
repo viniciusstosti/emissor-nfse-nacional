@@ -1,0 +1,124 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- NFS-e FICTÍCIA para os testes do DANFSe: CNPJ e CPF de exemplo, nomes inventados. -->
+<NFSe xmlns="http://www.sped.fazenda.gov.br/nfse" versao="1.02">
+  <infNFSe Id="NFS35503082211222333000181000000000004226111234567890">
+    <xLocEmi>São Paulo</xLocEmi>
+    <xLocPrestacao>São Paulo</xLocPrestacao>
+    <nNFSe>42</nNFSe>
+    <cLocIncid>3550308</cLocIncid>
+    <xLocIncid>São Paulo</xLocIncid>
+    <xTribNac>Suporte técnico em informática, inclusive instalação, configuração e manutenção de programas de computação e bancos de dados.</xTribNac>
+    <xTribMun>Suporte técnico em informática</xTribMun>
+    <xNBS>Serviços de manutenção de aplicativos e programas</xNBS>
+    <verAplic>SefinNacional_1.8.0</verAplic>
+    <ambGer>2</ambGer>
+    <tpEmis>1</tpEmis>
+    <procEmi>1</procEmi>
+    <cStat>100</cStat>
+    <dhProc>2026-11-05T10:20:30-03:00</dhProc>
+    <nDFSe>123</nDFSe>
+    <emit>
+      <CNPJ>11222333000181</CNPJ>
+      <IM>1234567</IM>
+      <xNome>EMPRESA FICTICIA DE TESTES LTDA</xNome>
+      <enderNac>
+        <xLgr>RUA DOS TESTES</xLgr>
+        <nro>100</nro>
+        <xCpl>SALA 1</xCpl>
+        <xBairro>CENTRO</xBairro>
+        <cMun>3550308</cMun>
+        <UF>SP</UF>
+        <CEP>1001000</CEP>
+      </enderNac>
+      <fone>1130000000</fone>
+      <email>contato@exemplo.com.br</email>
+    </emit>
+    <valores>
+      <vBC>2500.00</vBC>
+      <pAliqAplic>2.00</pAliqAplic>
+      <vISSQN>50.00</vISSQN>
+      <vTotalRet>50.00</vTotalRet>
+      <vLiq>2450.00</vLiq>
+    </valores>
+    <DPS versao="1.02">
+      <infDPS Id="DPS355030821122233300018100001000000000000042">
+        <tpAmb>2</tpAmb>
+        <dhEmi>2026-11-05T10:19:00-03:00</dhEmi>
+        <verAplic>emissor-nfse-2.0</verAplic>
+        <serie>1</serie>
+        <nDPS>42</nDPS>
+        <dCompet>2026-11-05</dCompet>
+        <tpEmit>1</tpEmit>
+        <finNFSe>0</finNFSe>
+        <cLocEmi>3550308</cLocEmi>
+        <prest>
+          <CNPJ>11222333000181</CNPJ>
+          <fone>1130000000</fone>
+          <email>contato@exemplo.com.br</email>
+          <regTrib>
+            <opSimpNac>1</opSimpNac>
+            <regEspTrib>0</regEspTrib>
+          </regTrib>
+        </prest>
+        <toma>
+          <CPF>12345678909</CPF>
+          <xNome>FULANO DE TAL FICTICIO</xNome>
+          <end>
+            <endNac>
+              <cMun>3304557</cMun>
+              <CEP>20040002</CEP>
+            </endNac>
+            <xLgr>AVENIDA EXEMPLO</xLgr>
+            <nro>500</nro>
+            <xBairro>CENTRO</xBairro>
+          </end>
+          <email>fulano@exemplo.com.br</email>
+        </toma>
+        <indDest>0</indDest>
+        <serv>
+          <locPrest>
+            <cLocPrestacao>3550308</cLocPrestacao>
+          </locPrest>
+          <cServ>
+            <cTribNac>010701</cTribNac>
+            <cTribMun>003</cTribMun>
+            <cNBS>115080000</cNBS>
+            <xDescServ>PRESTAÇÃO DE SERVIÇOS DE SUPORTE TÉCNICO. MÊS DE REFERÊNCIA: OUTUBRO/2026.</xDescServ>
+          </cServ>
+          <infoCompl>
+            <xInfComp>Contrato 2026/07</xInfComp>
+          </infoCompl>
+        </serv>
+        <valores>
+          <vServPrest>
+            <vServ>2500.00</vServ>
+          </vServPrest>
+          <trib>
+            <tribMun>
+              <tribISSQN>1</tribISSQN>
+              <tpRetISSQN>2</tpRetISSQN>
+            </tribMun>
+            <tribFed>
+              <piscofins>
+                <CST>01</CST>
+                <vBCPisCofins>2500.00</vBCPisCofins>
+                <pAliqPis>0.65</pAliqPis>
+                <pAliqCofins>3.00</pAliqCofins>
+                <vPis>16.25</vPis>
+                <vCofins>75.00</vCofins>
+                <tpRetPisCofins>2</tpRetPisCofins>
+              </piscofins>
+            </tribFed>
+            <totTrib>
+              <pTotTrib>
+                <pTotTribFed>6.15</pTotTribFed>
+                <pTotTribEst>0.00</pTotTribEst>
+                <pTotTribMun>2.00</pTotTribMun>
+              </pTotTrib>
+            </totTrib>
+          </trib>
+        </valores>
+      </infDPS>
+    </DPS>
+  </infNFSe>
+</NFSe>

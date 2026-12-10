@@ -9,12 +9,13 @@ Uso típico (no Terminal, dentro desta pasta):
     ./emitir.sh                                 # emite em homologação (teste), mês anterior
     ./emitir.sh --tomador cliente-exemplo --mes 11/2026 --valor 2500.00
     ./emitir.sh --producao --tomador cliente-exemplo   # emissão REAL (pede confirmação)
+    ./emitir.sh danfse dados/saida/homologacao/<pasta> # PDF (DANFSe) de uma nota já emitida
 
 Seus dados ficam na pasta dados/ (fora do Git):
     dados/prestador.json          quem emite (você / sua empresa) e o certificado
     dados/tomadores/<apelido>.json  um arquivo por cliente, com o serviço padrão dele
     dados/estado.json             último número de DPS usado (criado automaticamente)
-    dados/saida/                  XML de cada nota emitida
+    dados/saida/                  XML e PDF (DANFSe) de cada nota emitida
 
 O que a emissão faz, em ordem:
   1. Lê o prestador e o tomador escolhido e monta a descrição do mês.
@@ -22,7 +23,9 @@ O que a emissão faz, em ordem:
   3. Abre o certificado A1 (.pfx). A senha vem do cofre de senhas do sistema ou é digitada.
   4. Gera o XML da DPS, assina com o certificado e valida contra o XSD oficial.
   5. Envia para a Sefin Nacional (mTLS com o certificado).
-  6. Salva a DPS assinada, a resposta e o XML da NFS-e (o PDF fica no portal).
+  6. Salva a DPS assinada, a resposta e o XML da NFS-e, e gera o PDF (DANFSe) a partir dele.
+
+O PDF de notas já emitidas sai com: ./emitir.sh danfse <pasta da nota>
 
 Nada é enviado sem a sua confirmação no Terminal.
 """
@@ -770,6 +773,801 @@ def mostrar_erros(resp: requests.Response) -> None:
 
 
 # --------------------------------------------------------------------------- #
+# DANFSe: o PDF da NFS-e, gerado aqui a partir do nfse.xml
+# --------------------------------------------------------------------------- #
+# A API de geração do DANFSe ({adn}/danfse/{chave}) foi suspensa em 03/08/2026 e a geração
+# passou para os softwares emissores (NT 008 SE/CGNFS-e v1.02, de 14/07/2026). O leiaute
+# segue o Anexo I da NT: A4 retrato, página única, medidas em cm a partir do canto superior
+# esquerdo, Helvetica (métricas da Arial) e só informações que estão no XML da NFS-e.
+
+URL_CONSULTA_PUBLICA = "https://www.nfse.gov.br/ConsultaPublica/?tpc=1&chave="
+# Logomarca oficial (opcional). Sem o arquivo, o cabeçalho escreve "NFS-e" em texto.
+LOGO_NFSE = PASTA / "recursos" / "logo-nfse.png"
+MARCAS_DANFSE = {"cancelada": "CANCELADA", "substituida": "SUBSTITUÍDA"}
+
+UF_POR_CODIGO_IBGE = {
+    "11": "RO", "12": "AC", "13": "AM", "14": "RR", "15": "PA", "16": "AP", "17": "TO",
+    "21": "MA", "22": "PI", "23": "CE", "24": "RN", "25": "PB", "26": "PE", "27": "AL",
+    "28": "SE", "29": "BA", "31": "MG", "32": "ES", "33": "RJ", "35": "SP", "41": "PR",
+    "42": "SC", "43": "RS", "50": "MS", "51": "MT", "52": "GO", "53": "DF",
+}
+
+# Descrições dos códigos, conforme os esquemas oficiais (tiposSimples)
+DESCRICOES_NFSE = {
+    "cStat": {"100": "NFS-e Gerada", "101": "NFS-e de Substituição Gerada",
+              "102": "NFS-e de Decisão Judicial", "103": "NFS-e Avulsa", "107": "NFS-e MEI"},
+    "tpEmit": {"1": "Prestador", "2": "Tomador", "3": "Intermediário"},
+    "finNFSe": {"0": "NFS-e regular"},
+    "tpAmb": {"1": "Produção", "2": "Homologação"},
+    "ambGer": {"1": "Prefeitura", "2": "Sistema Nacional da NFS-e"},
+    "opSimpNac": {"1": "Não Optante", "2": "Optante - Microempreendedor Individual (MEI)",
+                  "3": "Optante - Microempresa ou Empresa de Pequeno Porte (ME/EPP)"},
+    "regApTribSN": {
+        "1": "Regime de apuração dos tributos federais e municipal pelo Simples Nacional",
+        "2": "Regime de apuração dos tributos federais pelo SN e ISSQN por fora do SN "
+             "conforme respectiva legislação municipal do tributo",
+        "3": "Regime de apuração dos tributos federais e municipal por fora do SN conforme "
+             "respectivas legislações federal e municipal de cada tributo",
+    },
+    "regEspTrib": {"0": "Nenhum", "1": "Ato Cooperado (Cooperativa)", "2": "Estimativa",
+                   "3": "Microempresa Municipal", "4": "Notário ou Registrador",
+                   "5": "Profissional Autônomo", "6": "Sociedade de Profissionais", "9": "Outros"},
+    "tribISSQN": {"1": "Operação Tributável", "2": "Imunidade", "3": "Exportação de Serviço",
+                  "4": "Não Incidência"},
+    "tpImunidade": {
+        "0": "Imunidade (tipo não informado na nota de origem)",
+        "1": "Patrimônio, renda ou serviços, uns dos outros",
+        "2": "Templos de qualquer culto",
+        "3": "Patrimônio, renda ou serviços dos partidos políticos, entidades sindicais, "
+             "instituições de educação e de assistência social",
+        "4": "Livros, jornais, periódicos e o papel destinado a sua impressão",
+        "5": "Fonogramas e videofonogramas musicais produzidos no Brasil",
+    },
+    "tpSusp": {"1": "Exigibilidade Suspensa por Decisão Judicial",
+               "2": "Exigibilidade Suspensa por Processo Administrativo"},
+    "tpBM": {"1": "Isenção", "2": "Redução da BC em %", "3": "Redução da BC em R$",
+             "4": "Alíquota Diferenciada"},
+    "tpRetISSQN": {"1": "Não Retido", "2": "Retido pelo Tomador", "3": "Retido pelo Intermediário"},
+    "tpRetPisCofins": {
+        "0": "PIS/COFINS/CSLL Não Retidos", "1": "PIS/COFINS Retidos",
+        "2": "PIS/COFINS Não Retidos", "3": "PIS/COFINS/CSLL Retidos",
+        "4": "PIS/COFINS Retidos, CSLL Não Retido", "5": "PIS Retido, COFINS/CSLL Não Retido",
+        "6": "COFINS Retido, PIS/CSLL Não Retido", "7": "PIS Não Retido, COFINS/CSLL Retidos",
+        "8": "PIS/COFINS Não Retidos, CSLL Retido", "9": "COFINS Não Retido, PIS/CSLL Retidos",
+    },
+}
+# Quais de PIS e COFINS cada tpRetPisCofins retém (o valor retido não é débito próprio)
+PIS_COFINS_RETIDOS = {"1": "PC", "3": "PC", "4": "PC", "5": "P", "6": "C", "7": "C", "9": "P"}
+
+_municipios_consultados: dict[str, str | None] = {}
+
+
+def consultar_municipio_ibge(codigo: str) -> str | None:
+    """Nome do município pelo código IBGE (API pública do IBGE). Só o código é enviado."""
+    if codigo not in _municipios_consultados:
+        nome = None
+        try:
+            r = requests.get(
+                f"https://servicodados.ibge.gov.br/api/v1/localidades/municipios/{codigo}",
+                timeout=10, headers={"User-Agent": USER_AGENT})
+            if r.status_code == 200:
+                dados = r.json()
+                nome = dados.get("nome") if isinstance(dados, dict) else None
+        except (requests.RequestException, ValueError):
+            nome = None
+        _municipios_consultados[codigo] = nome
+    return _municipios_consultados[codigo]
+
+
+def _no(pai, caminho: str):
+    """Elemento no caminho relativo (tags separadas por /), ou None."""
+    if pai is None:
+        return None
+    return pai.find("/".join(f"{{{NS}}}{p}" for p in caminho.split("/")))
+
+
+def _tx(pai, caminho: str) -> str:
+    no = _no(pai, caminho)
+    return (no.text or "").strip() if no is not None else ""
+
+
+def _busca(pai, tag: str):
+    """Primeiro descendente com a tag (o lugar de alguns campos mudou entre leiautes)."""
+    return None if pai is None else pai.find(f".//{{{NS}}}{tag}")
+
+
+def _btx(pai, tag: str) -> str:
+    no = _busca(pai, tag)
+    return (no.text or "").strip() if no is not None else ""
+
+
+def _traco(texto) -> str:
+    texto = str(texto or "").strip()
+    return texto if texto else "-"
+
+
+def _data_br(texto: str) -> str:
+    m = re.match(r"(\d{4})-(\d{2})-(\d{2})", texto or "")
+    return f"{m.group(3)}/{m.group(2)}/{m.group(1)}" if m else _traco(texto)
+
+
+def _data_hora_br(texto: str) -> str:
+    m = re.match(r"(\d{4})-(\d{2})-(\d{2})T(\d{2}:\d{2}:\d{2})", texto or "")
+    return f"{m.group(3)}/{m.group(2)}/{m.group(1)} {m.group(4)}" if m else _traco(texto)
+
+
+def _reais(texto) -> str:
+    valor = decimal_ou_none(texto) if not isinstance(texto, Decimal) else texto
+    return "-" if valor is None else f"R$ {formatar_reais(valor.quantize(Decimal('0.01')))}"
+
+
+def _soma(*textos) -> Decimal | None:
+    valores = [decimal_ou_none(t) for t in textos if t]
+    valores = [v for v in valores if v is not None]
+    return sum(valores, Decimal("0")) if valores else None
+
+
+def _pct(texto: str) -> str:
+    valor = decimal_ou_none(texto)
+    return "-" if valor is None else f"{formatar_reais(valor.quantize(Decimal('0.01')))}%"
+
+
+def _cep_br(cep: str) -> str:
+    if cep.isdigit() and len(cep) in (7, 8):  # a Sefin às vezes devolve o CEP sem o zero inicial
+        cep = cep.zfill(8)
+        return f"{cep[:2]}.{cep[2:5]}-{cep[5:]}"
+    return _traco(cep)
+
+
+def _fone_br(fone: str) -> str:
+    d = so_digitos(fone)
+    if len(d) in (10, 11) and d == fone:
+        return f"({d[:2]}) {d[2:-4]}-{d[-4:]}"
+    return _traco(fone)
+
+
+def _cod_trib_nac(codigo: str) -> str:
+    return f"{codigo[:2]}.{codigo[2:4]}.{codigo[4:]}" if len(codigo) == 6 else codigo
+
+
+def _nbs(codigo: str) -> str:
+    return f"{codigo[0]}.{codigo[1:5]}.{codigo[5:7]}.{codigo[7:]}" if len(codigo) == 9 else codigo
+
+
+def _juntar(*partes, sep: str = " / ") -> str:
+    partes = [p for p in partes if p and p != "-"]
+    return sep.join(partes) if partes else "-"
+
+
+def _descricao(campo: str, codigo: str) -> str:
+    if not codigo:
+        return "-"
+    return DESCRICOES_NFSE.get(campo, {}).get(codigo, codigo)
+
+
+def _doc_pessoa(no) -> str:
+    for tag in ("CNPJ", "CPF"):
+        valor = _tx(no, tag)
+        if valor:
+            return formatar_doc(valor)
+    return _traco(_tx(no, "NIF") or ("NIF não informado" if _tx(no, "cNaoNIF") else ""))
+
+
+def _pessoa(no, municipio, emitente=None) -> dict:
+    """Campos de um bloco de pessoa (prestador, tomador, destinatário, intermediário).
+    'emitente' (infNFSe/emit) completa o prestador quando ele mesmo emitiu a DPS, porque
+    nesse caso a DPS não repete nome e endereço."""
+    end = _no(no, "end")
+    nac, ext = _no(end, "endNac"), _no(end, "endExt")
+    em_end = _no(emitente, "enderNac")
+    if end is None and em_end is not None:
+        end, nac = em_end, em_end
+
+    def campo(tag):
+        return _tx(no, tag) or _tx(emitente, tag)
+
+    if ext is not None:
+        mun_uf = _juntar(_tx(ext, "xCidade"), _tx(ext, "xEstProvReg"), _tx(ext, "cPais"))
+        ibge_cep = _juntar("-", _tx(ext, "cEndPost"))
+    elif nac is not None:
+        cmun = _tx(nac, "cMun")
+        uf = _tx(nac, "UF") or UF_POR_CODIGO_IBGE.get(cmun[:2], "")
+        mun_uf = _juntar(municipio(cmun), uf)
+        ibge_cep = _juntar(cmun, _cep_br(_tx(nac, "CEP")))
+    else:
+        mun_uf = ibge_cep = "-"
+    doc = _doc_pessoa(no) if no is not None else "-"
+    if doc == "-" and emitente is not None:
+        doc = _doc_pessoa(emitente)
+    return {
+        "doc": doc,
+        "im": _traco(campo("IM")),
+        "fone": _fone_br(campo("fone")),
+        "nome": _traco(campo("xNome")),
+        "municipio": mun_uf,
+        "ibge_cep": ibge_cep,
+        "endereco": _juntar(*(_tx(end, t) for t in ("xLgr", "nro", "xCpl", "xBairro")), sep=", "),
+        "email": _traco(campo("email")),
+    }
+
+
+def dados_danfse(xml: bytes, consultar_municipio=None) -> dict:
+    """Lê o XML da NFS-e e devolve, já formatado, tudo o que o DANFSe mostra.
+    consultar_municipio(código IBGE) -> nome; o padrão consulta o IBGE só para os códigos
+    cujo nome não está no próprio XML."""
+    consultar_municipio = consultar_municipio or consultar_municipio_ibge
+    parser = etree.XMLParser(resolve_entities=False, no_network=True, remove_blank_text=True)
+    raiz = etree.fromstring(xml, parser)
+    inf = raiz if etree.QName(raiz).localname == "infNFSe" else _no(raiz, "infNFSe")
+    if inf is None:
+        raise ValueError("o arquivo não é o XML de uma NFS-e (falta o grupo infNFSe)")
+    dps = _no(inf, "DPS/infDPS")
+    if dps is None:
+        raise ValueError("o XML da NFS-e não traz a DPS (infDPS)")
+    emit = _no(inf, "emit")
+    prest, toma, interm = _no(dps, "prest"), _no(dps, "toma"), _no(dps, "interm")
+    serv, valores = _no(dps, "serv"), _no(dps, "valores")
+    trib_mun, trib_fed = _no(valores, "trib/tribMun"), _no(valores, "trib/tribFed")
+    piscofins = _no(trib_fed, "piscofins")
+    ibscbs_dps = _busca(dps, "IBSCBS")
+    ibscbs = _no(inf, "IBSCBS")
+    v_ibs = _no(ibscbs, "valores")
+    tot = _no(ibscbs, "totCIBS")
+    vnf = _no(inf, "valores")
+
+    # Nomes de município que o próprio XML já traz; os demais vêm da consulta ao IBGE
+    conhecidos = {}
+    for cod, nome in ((_tx(dps, "cLocEmi"), _tx(inf, "xLocEmi")),
+                      (_tx(serv, "locPrest/cLocPrestacao"), _tx(inf, "xLocPrestacao")),
+                      (_tx(inf, "cLocIncid"), _tx(inf, "xLocIncid")),
+                      (_tx(ibscbs, "cLocalidadeIncid"), _tx(ibscbs, "xLocalidadeIncid"))):
+        if cod and nome:
+            conhecidos[cod] = nome
+
+    def municipio(codigo: str) -> str:
+        if not codigo:
+            return "-"
+        if codigo not in conhecidos:
+            conhecidos[codigo] = consultar_municipio(codigo) or ""
+        return conhecidos.get(codigo) or codigo
+
+    def uf(codigo: str) -> str:
+        return UF_POR_CODIGO_IBGE.get(codigo[:2], "") if codigo else ""
+
+    id_nfse = inf.get("Id") or ""
+    chave = id_nfse[3:] if id_nfse.startswith("NFS") else id_nfse
+    tp_amb = _tx(dps, "tpAmb")
+    c_trib_nac = _tx(serv, "cServ/cTribNac")
+    dest = _busca(dps, "dest")
+    ind_dest = _btx(dps, "indDest")
+
+    def com_pais(local: str, codigo: str, pais: str) -> str:
+        """Município / UF / País; o país só aparece se estiver no XML (senão, traço)."""
+        return f"{_juntar(local, uf(codigo))} / {pais or '-'}"
+
+    # Destinatário: bloco próprio, "é o próprio tomador" (só com indDest = 0 no XML) ou
+    # "não identificado" (notas 2 e 3 do item 2.4.5)
+    if dest is not None:
+        destinatario = _pessoa(dest, municipio)
+    elif toma is not None and ind_dest == "0":
+        destinatario = "O DESTINATÁRIO É O PRÓPRIO TOMADOR/ADQUIRENTE DA OPERAÇÃO"
+    else:
+        destinatario = "DESTINATÁRIO DA OPERAÇÃO NÃO IDENTIFICADO NA NFS-e"
+
+    # Tributação federal (PIS/COFINS: o que é retido entra em "Contribuições Sociais - Retidas")
+    tp_ret = _tx(piscofins, "tpRetPisCofins")
+    retidos = PIS_COFINS_RETIDOS.get(tp_ret, "")
+    v_pis, v_cofins = _tx(piscofins, "vPis"), _tx(piscofins, "vCofins")
+    contrib_retidas = _soma(_tx(trib_fed, "vRetCSLL"),
+                            v_pis if "P" in retidos else "", v_cofins if "C" in retidos else "")
+
+    def debito_proprio(valor: str, letra: str) -> str:
+        if letra in retidos:
+            return _reais("0")
+        return _reais(valor)
+
+    # Totais aproximados dos tributos (Lei 12.741/2012), sempre presentes (nota 10)
+    tot_trib = _no(valores, "trib/totTrib")
+    if _no(tot_trib, "vTotTrib") is not None:
+        t = _no(tot_trib, "vTotTrib")
+        totais = (f"Federais: {_reais(_tx(t, 'vTotTribFed'))}; Estaduais: {_reais(_tx(t, 'vTotTribEst'))}; "
+                  f"Municipais: {_reais(_tx(t, 'vTotTribMun'))}")
+    elif _no(tot_trib, "pTotTrib") is not None:
+        t = _no(tot_trib, "pTotTrib")
+        totais = (f"Federais: {_pct(_tx(t, 'pTotTribFed'))}; Estaduais: {_pct(_tx(t, 'pTotTribEst'))}; "
+                  f"Municipais: {_pct(_tx(t, 'pTotTribMun'))}")
+    elif _tx(tot_trib, "pTotTribSN"):
+        totais = f"Simples Nacional: {_pct(_tx(tot_trib, 'pTotTribSN'))}"
+    else:
+        totais = "Federais: -; Estaduais: -; Municipais: -"
+    totais = "Totais Aproximados dos Tributos cfe. Lei nº 12.741/2012: " + totais
+
+    info_compl = _no(serv, "infoCompl")
+    obra, evento = _no(serv, "obra"), _no(serv, "atvEvento")
+    itens_ped = [(i.text or "").strip() for i in info_compl.iter(f"{{{NS}}}xItemPed")] \
+        if info_compl is not None else []
+    complementares = [
+        ("Inf. Cont.", _tx(info_compl, "xInfComp")),
+        ("NFS-e Subst.", _tx(dps, "subst/chSubstda")),
+        ("Doc. Ref.", _tx(info_compl, "docRef")),
+        ("Cod. Obra", _tx(obra, "cObra")),
+        ("Insc. Imob.", _btx(dps, "inscImobFisc")),
+        ("Cod. Evt.", _tx(evento, "idAtvEvt")),
+        ("Doc. Tec.", _tx(info_compl, "idDocTec")),
+        ("Núm. Ped.", _tx(info_compl, "xPed")),
+        ("Item Ped.", ", ".join(i for i in itens_ped if i)),
+        ("Inf. A. T. Mun.", _tx(inf, "xOutInf")),
+    ]
+    complementares = " | ".join(f"{rotulo}: {texto}" for rotulo, texto in complementares if texto)
+
+    c_loc_prest = _tx(serv, "locPrest/cLocPrestacao")
+    c_loc_incid = _tx(inf, "cLocIncid")
+    c_loc_ibscbs = _tx(ibscbs, "cLocalidadeIncid")
+    v_ded_red = _tx(valores, "vDedRed/vDR") or (
+        str(_soma(_tx(vnf, "vCalcDR"), _btx(ibscbs, "vCalcReeRepRes")) or ""))
+    exclusoes = _soma(_tx(valores, "vDescCondIncond/vDescIncond"), _btx(ibscbs, "vCalcReeRepRes"),
+                      _tx(vnf, "vISSQN"), v_pis, v_cofins) if ibscbs is not None else None
+    total_ibscbs = _soma(_tx(tot, "gIBS/vIBSTot"), _tx(tot, "gCBS/vCBS"))
+    competencia = _tx(dps, "dCompet")
+
+    return {
+        "chave": chave,
+        "homologacao": tp_amb == "2",
+        "municipio_emissor": (None if c_trib_nac[:2] == "99" else
+                              _juntar(_tx(inf, "xLocEmi"),
+                                      _tx(emit, "enderNac/UF") or uf(_tx(dps, "cLocEmi")))),
+        "ambiente_gerador": _descricao("ambGer", _tx(inf, "ambGer")),
+        "tipo_ambiente": _descricao("tpAmb", tp_amb),
+        "numero": _traco(_tx(inf, "nNFSe")),
+        "competencia": _data_br(competencia),
+        "emissao_nfse": _data_hora_br(_tx(inf, "dhProc")),
+        "numero_dps": _traco(_tx(dps, "nDPS")),
+        "serie_dps": _traco(_tx(dps, "serie")),
+        "emissao_dps": _data_hora_br(_tx(dps, "dhEmi")),
+        "emitente": _descricao("tpEmit", _tx(dps, "tpEmit")),
+        "situacao": _descricao("cStat", _tx(inf, "cStat")),
+        "finalidade": _descricao("finNFSe", _btx(dps, "finNFSe")),
+        "prestador": dict(
+            _pessoa(prest, municipio, emit if _tx(dps, "tpEmit") in ("", "1") else None),
+            simples=_descricao("opSimpNac", _tx(prest, "regTrib/opSimpNac")),
+            regime_sn=_descricao("regApTribSN", _tx(prest, "regTrib/regApTribSN")),
+        ),
+        "tomador": (_pessoa(toma, municipio) if toma is not None
+                    else "TOMADOR/ADQUIRENTE DA OPERAÇÃO NÃO IDENTIFICADO NA NFS-e"),
+        "destinatario": destinatario,
+        "intermediario": (_pessoa(interm, municipio) if interm is not None
+                          else "INTERMEDIÁRIO DA OPERAÇÃO NÃO IDENTIFICADO NA NFS-e"),
+        "servico": {
+            "codigo": _juntar(_cod_trib_nac(c_trib_nac), _tx(serv, "cServ/cTribMun")),
+            "nbs": _traco(_nbs(_tx(serv, "cServ/cNBS"))),
+            "local": com_pais(_tx(inf, "xLocPrestacao"), c_loc_prest,
+                              _tx(serv, "locPrest/cPaisPrestacao")),
+            "descricao_codigo": _tx(inf, "xTribMun") or _tx(inf, "xTribNac") or "-",
+            "descricao": _traco(_tx(serv, "cServ/xDescServ")),
+        },
+        "issqn": None if trib_mun is None else {
+            "tributacao": _descricao("tribISSQN", _tx(trib_mun, "tribISSQN")),
+            "incidencia": com_pais(_tx(inf, "xLocIncid"), c_loc_incid, _tx(trib_mun, "cPaisResult")),
+            "regime_especial": _descricao("regEspTrib", _tx(prest, "regTrib/regEspTrib")),
+            "imunidade": _descricao("tpImunidade", _tx(trib_mun, "tpImunidade")),
+            "suspensao": _descricao("tpSusp", _tx(trib_mun, "exigSusp/tpSusp")),
+            "processo": _traco(_tx(trib_mun, "exigSusp/nProcesso")),
+            "beneficio": _descricao("tpBM", _tx(vnf, "tpBM")),
+            "calculo_bm": _reais(_tx(vnf, "vCalcBM") or _tx(trib_mun, "BM/vRedBCBM")),
+            "deducoes": _reais(v_ded_red),
+            "desconto_incond": _reais(_tx(valores, "vDescCondIncond/vDescIncond")),
+            "bc": _reais(_tx(vnf, "vBC")),
+            "aliquota": _pct(_tx(vnf, "pAliqAplic")),
+            "retencao": _descricao("tpRetISSQN", _tx(trib_mun, "tpRetISSQN")),
+            "issqn": _reais(_tx(vnf, "vISSQN")),
+        },
+        "federal": {
+            "irrf": _reais(_tx(trib_fed, "vRetIRRF")),
+            "cp": _reais(_tx(trib_fed, "vRetCP")),
+            "contrib_retidas": _reais(contrib_retidas),
+            # nota 6: PIS/COFINS de apuração própria só até a competência de 2026
+            "pis_cofins": (competencia[:4] or "0000") <= "2026",
+            "pis": debito_proprio(v_pis, "P"),
+            "cofins": debito_proprio(v_cofins, "C"),
+            "descricao_contrib": _descricao("tpRetPisCofins", tp_ret),
+        },
+        "ibscbs": {
+            "cst": _juntar(_btx(ibscbs_dps, "CST"), _btx(ibscbs_dps, "cClassTrib")),
+            "operacao": _juntar(_tx(ibscbs_dps, "cIndOp"), c_loc_ibscbs,
+                                _tx(ibscbs, "xLocalidadeIncid"), uf(c_loc_ibscbs)),
+            "exclusoes": _reais(exclusoes),
+            "bc": _reais(_tx(v_ibs, "vBC")),
+            "red_aliquota": _juntar(_pct(_tx(v_ibs, "uf/pRedAliqUF")), _pct(_tx(v_ibs, "mun/pRedAliqMun")),
+                                    _pct(_tx(v_ibs, "fed/pRedAliqCBS"))),
+            "aliquota_ibs": _juntar(_pct(_tx(v_ibs, "uf/pIBSUF")), _pct(_tx(v_ibs, "mun/pIBSMun"))),
+            "efetiva_mun": _pct(_tx(v_ibs, "mun/pAliqEfetMun")),
+            "valor_mun": _reais(_tx(tot, "gIBS/gIBSMunTot/vIBSMun")),
+            "efetiva_uf": _pct(_tx(v_ibs, "uf/pAliqEfetUF")),
+            "valor_uf": _reais(_tx(tot, "gIBS/gIBSUFTot/vIBSUF")),
+            "valor_ibs": _reais(_tx(tot, "gIBS/vIBSTot")),
+            "aliquota_cbs": _pct(_tx(v_ibs, "fed/pCBS")),
+            "efetiva_cbs": _pct(_tx(v_ibs, "fed/pAliqEfetCBS")),
+            "valor_cbs": _reais(_tx(tot, "gCBS/vCBS")),
+        },
+        "totais": {
+            "servico": _reais(_tx(valores, "vServPrest/vServ")),
+            "desconto_incond": _reais(_tx(valores, "vDescCondIncond/vDescIncond")),
+            "desconto_cond": _reais(_tx(valores, "vDescCondIncond/vDescCond")),
+            "retencoes": _reais(_tx(vnf, "vTotalRet")),
+            "liquido": _reais(_tx(vnf, "vLiq")),
+            "ibscbs": _reais(total_ibscbs),
+            "liquido_ibscbs": _reais(_tx(tot, "vTotNF")),
+        },
+        "complementares": complementares,
+        "totais_tributos": totais,
+    }
+
+
+class _FolhaDanfse:
+    """Desenha no canvas do reportlab com medidas em cm a partir do topo da página."""
+
+    BORDA_X, LARGURA = 0.30, 20.40
+    COLUNAS = (0.30, 5.41, 10.51, 15.62)
+    LINHA = 0.645        # altura de uma linha dos blocos (0,63 cm + espaço entre linhas)
+    LINHA_ID = 0.69      # linhas dos dados da NFS-e e do valor total (0,67 cm)
+    CINZA = 0.95         # sombreamento de 5%
+    ENTRELINHA = 0.30    # texto de 7 pt
+
+    def __init__(self, canvas, altura_pagina_cm: float):
+        from reportlab.lib.units import cm
+        from reportlab.pdfbase.pdfmetrics import stringWidth
+        self.c, self.cm, self.largura_texto = canvas, cm, stringWidth
+        self.h = altura_pagina_cm
+
+    def y(self, topo: float) -> float:
+        return (self.h - topo) * self.cm
+
+    def texto(self, x, topo, texto, fonte="Helvetica", tam=7.0, cor=(0, 0, 0), centro=None,
+              direita=None):
+        self.c.setFont(fonte, tam)
+        self.c.setFillColorRGB(*cor)
+        if centro is not None:
+            self.c.drawCentredString(centro * self.cm, self.y(topo), texto)
+        elif direita is not None:
+            self.c.drawRightString(direita * self.cm, self.y(topo), texto)
+        else:
+            self.c.drawString(x * self.cm, self.y(topo), texto)
+
+    def cabe(self, texto: str, largura_cm: float, fonte="Helvetica", tam=7.0) -> str:
+        """Corta o texto com reticências para caber na largura (item 2.1 da NT)."""
+        texto = " ".join(str(texto).split())
+        limite = largura_cm * self.cm - 2
+        if self.largura_texto(texto, fonte, tam) <= limite:
+            return texto
+        while texto and self.largura_texto(texto + "...", fonte, tam) > limite:
+            texto = texto[:-1]
+        return texto.rstrip() + "..."
+
+    def quebrar(self, texto: str, largura_cm: float, tam=7.0) -> list[str]:
+        from reportlab.lib.utils import simpleSplit
+        linhas = []
+        for paragrafo in str(texto).splitlines() or [""]:
+            linhas += simpleSplit(paragrafo, "Helvetica", tam, largura_cm * self.cm - 2) or [""]
+        return linhas
+
+    def caixa(self, x, topo, largura, altura, cinza=False, borda=0.0):
+        self.c.setFillGray(self.CINZA if cinza else 1)
+        self.c.setLineWidth(borda or 0.5)
+        self.c.rect(x * self.cm, self.y(topo + altura), largura * self.cm, altura * self.cm,
+                    stroke=1 if borda else 0, fill=1 if cinza else 0)
+
+    def linha_h(self, topo):
+        self.c.setLineWidth(0.5)
+        self.c.setStrokeGray(0)
+        self.c.line(self.BORDA_X * self.cm, self.y(topo),
+                    (self.BORDA_X + self.LARGURA) * self.cm, self.y(topo))
+
+    def largura_celula(self, coluna: int, colunas: int) -> float:
+        fim = coluna + colunas
+        direita = self.COLUNAS[fim] if fim < len(self.COLUNAS) else self.BORDA_X + self.LARGURA
+        return direita - self.COLUNAS[coluna] - 0.10
+
+    def celula(self, topo, coluna, rotulo, valor, colunas=1, altura=None, rotulo_id=False,
+               cinza=False):
+        altura = altura or self.LINHA
+        x = self.COLUNAS[coluna]
+        largura = self.largura_celula(coluna, colunas)
+        if cinza:
+            self.caixa(x, topo, largura + 0.10, altura, cinza=True)
+        fonte_rotulo, tam_rotulo = ("Helvetica-Bold", 7.0) if rotulo_id else ("Helvetica-Bold", 6.0)
+        self.texto(x + 0.08, topo + 0.24, self.cabe(rotulo, largura, fonte_rotulo, tam_rotulo),
+                   fonte_rotulo, tam_rotulo)
+        if valor is not None:
+            self.texto(x + 0.08, topo + 0.53, self.cabe(valor, largura))
+
+    def titulo_bloco(self, topo, titulo, altura=None):
+        altura = altura or self.LINHA
+        self.caixa(self.COLUNAS[0], topo, self.COLUNAS[1] - self.COLUNAS[0], altura, cinza=True)
+        self.texto(self.COLUNAS[0] + 0.08, topo + 0.38, titulo.upper(), "Helvetica-Bold", 7.0)
+
+    def bloco_suprimido(self, topo, mensagem) -> float:
+        """Bloco sem dados: uma faixa de 0,32 cm com a mensagem centralizada."""
+        self.linha_h(topo)
+        self.texto(0, topo + 0.24, mensagem, "Helvetica", 6.0,
+                   centro=self.BORDA_X + self.LARGURA / 2)
+        return topo + 0.32
+
+
+def _bloco_pessoa(f: _FolhaDanfse, topo: float, titulo: str, p, com_im=True,
+                  extra_linha=None) -> float:
+    if isinstance(p, str):
+        return f.bloco_suprimido(topo, p)
+    f.linha_h(topo)
+    f.titulo_bloco(topo, titulo)
+    f.celula(topo, 1, "CNPJ / CPF / NIF", p["doc"])
+    if com_im:
+        f.celula(topo, 2, "Indicador Municipal (Inscrição)", p["im"])
+    f.celula(topo, 3, "Telefone", p["fone"])
+    topo += f.LINHA
+    f.celula(topo, 0, "Nome / Nome Empresarial", p["nome"], colunas=2)
+    f.celula(topo, 2, "Município / Sigla UF", p["municipio"])
+    f.celula(topo, 3, "Código IBGE / CEP", p["ibge_cep"])
+    topo += f.LINHA
+    f.celula(topo, 0, "Endereço", p["endereco"], colunas=2)
+    f.celula(topo, 2, "E-mail", p["email"], colunas=2)
+    topo += f.LINHA
+    if extra_linha:
+        extra_linha(topo)
+        topo += f.LINHA
+    return topo
+
+
+def desenhar_danfse(d: dict, destino: Path, marca: str | None = None) -> None:
+    """Gera o PDF do DANFSe (uma página A4 retrato) com os dados de dados_danfse()."""
+    try:
+        from reportlab.graphics import renderPDF
+        from reportlab.graphics.barcode.qr import QrCodeWidget
+        from reportlab.graphics.shapes import Drawing
+        from reportlab.lib.pagesizes import A4
+        from reportlab.pdfgen import canvas as rl_canvas
+    except ImportError as exc:  # pragma: no cover
+        raise RuntimeError("biblioteca reportlab ausente; rode pelo ./emitir.sh ou "
+                           "pip install -r requirements.txt") from exc
+
+    c = rl_canvas.Canvas(str(destino), pagesize=A4, pageCompression=0, invariant=1)
+    c.setTitle(f"DANFSe {d['chave']}")
+    c.setSubject("Documento Auxiliar da NFS-e (NT 008 SE/CGNFS-e)")
+    c.setCreator(VERSAO_APLICATIVO)
+    f = _FolhaDanfse(c, 29.7)
+    cm = f.cm
+    x0, larg = f.BORDA_X, f.LARGURA
+    base = 29.7 - 0.30
+
+    # Cabeçalho (2.4.3): logomarca, título ao centro, município e ambiente à direita
+    topo = 0.30
+    f.caixa(x0, topo, larg, 1.16, cinza=True)
+    if LOGO_NFSE.exists():
+        c.drawImage(str(LOGO_NFSE), 0.49 * cm, f.y(0.44 + 0.85), 4.00 * cm, 0.85 * cm,
+                    preserveAspectRatio=True, anchor="w", mask="auto")
+    else:
+        f.texto(0.55, 0.95, "NFS-e", "Helvetica-Bold", 18, cor=(0.0, 0.45, 0.25))
+        f.texto(2.45, 0.78, "Nota Fiscal de", "Helvetica", 6.5, cor=(0.35, 0.35, 0.35))
+        f.texto(2.45, 1.03, "Serviço Eletrônica", "Helvetica", 6.5, cor=(0.35, 0.35, 0.35))
+    meio = 5.41 + 10.19 / 2
+    f.texto(0, 0.66, "DANFSe v2.0", "Helvetica-Bold", 9, centro=meio)
+    f.texto(0, 1.00, "Documento Auxiliar da NFS-e", "Helvetica-Bold", 9, centro=meio)
+    if d["homologacao"]:
+        f.texto(0, 1.36, "NFS-e SEM VALIDADE JURÍDICA", "Helvetica-Bold", 9, cor=(1, 0, 0), centro=meio)
+    if d["municipio_emissor"]:
+        f.texto(15.70, 0.62, f.cabe(f"Município: {d['municipio_emissor']}", 4.95, tam=8), tam=8)
+    f.texto(15.70, 0.97 + 0.12, f.cabe(f"Ambiente Gerador: {d['ambiente_gerador']}", 4.95, tam=6), tam=6)
+    f.texto(15.70, 1.22 + 0.12, f"Tipo de Ambiente: {d['tipo_ambiente']}", tam=6)
+
+    # Dados da NFS-e (2.1.2) com o QR Code à direita
+    topo = 1.48
+    f.linha_h(topo)
+    f.celula(topo, 0, "CHAVE DE ACESSO DA NFS-E", d["chave"], colunas=3, rotulo_id=True)
+    topo += 0.79
+    linhas_id = (
+        (("NÚMERO DA NFS-E", d["numero"]), ("COMPETÊNCIA DA NFS-E", d["competencia"]),
+         ("DATA E HORA DA EMISSÃO DA NFS-E", d["emissao_nfse"])),
+        (("NÚMERO DA DPS", d["numero_dps"]), ("SÉRIE DA DPS", d["serie_dps"]),
+         ("DATA E HORA DA EMISSÃO DA DPS", d["emissao_dps"])),
+        (("EMITENTE DA NFS-E", d["emitente"]), ("SITUAÇÃO DA NFS-E", d["situacao"]),
+         ("FINALIDADE", d["finalidade"])),
+    )
+    for i, linha in enumerate(linhas_id):
+        for col, (rotulo, valor) in enumerate(linha):
+            f.celula(topo, col, rotulo, valor, altura=f.LINHA_ID, rotulo_id=True,
+                     cinza=(i == 2 and col == 0))
+        topo += f.LINHA_ID
+    qr = QrCodeWidget(URL_CONSULTA_PUBLICA + d["chave"], barLevel="M")
+    x1, y1, x2, y2 = qr.getBounds()
+    lado = 1.60 * cm
+    desenho = Drawing(lado, lado, transform=[lado / (x2 - x1), 0, 0, lado / (y2 - y1), 0, 0])
+    desenho.add(qr)
+    renderPDF.draw(desenho, c, 17.44 * cm, f.y(1.63 + 1.60))
+    for i, frase in enumerate(("A autenticidade desta NFS-e pode ser verificada",
+                               "pela leitura deste código QR ou pela consulta da",
+                               "chave de acesso no portal nacional da NFS-e")):
+        f.texto(0, 3.50 + i * 0.25, frase, tam=6, centro=15.80 + 4.72 / 2)
+    topo = 4.34
+
+    # Prestador, tomador, destinatário e intermediário (2.1.3 a 2.1.6)
+    p = d["prestador"]
+
+    def linha_simples(t):
+        f.celula(t, 0, "Simples Nacional na Data de Competência", p["simples"])
+        f.celula(t, 1, "Regime de Apuração Tributária pelo SN", p["regime_sn"], colunas=3)
+
+    topo = _bloco_pessoa(f, topo, "Prestador / Fornecedor", p, extra_linha=linha_simples)
+    topo = _bloco_pessoa(f, topo, "Tomador / Adquirente", d["tomador"])
+    topo = _bloco_pessoa(f, topo, "Destinatário da Operação", d["destinatario"], com_im=False)
+    topo = _bloco_pessoa(f, topo, "Intermediário da Operação", d["intermediario"])
+
+    # Serviço prestado (2.1.7): a altura da descrição depende do espaço que sobra
+    s = d["servico"]
+    f.linha_h(topo)
+    f.titulo_bloco(topo, "Serviço Prestado")
+    f.celula(topo, 1, "Código de Tributação Nacional / Municipal", s["codigo"])
+    f.celula(topo, 2, "Código da NBS", s["nbs"])
+    f.celula(topo, 3, "Local da Prestação / Sigla UF / País", s["local"])
+    topo += f.LINHA
+    f.texto(x0 + 0.08, topo + 0.26, f.cabe(s["descricao_codigo"], larg - 0.2))
+    topo += 0.38
+    topo_descricao = topo
+
+    # Altura fixa dos blocos que vêm depois da descrição
+    issqn, fed = d["issqn"], d["federal"]
+    altura_issqn = 0.32 if issqn is None else f.LINHA * (
+        2 + (any(v != "-" for v in (issqn["regime_especial"], issqn["imunidade"],
+                                    issqn["suspensao"], issqn["processo"])))
+        + (any(v != "-" for v in (issqn["beneficio"], issqn["calculo_bm"],
+                                  issqn["deducoes"], issqn["desconto_incond"]))))
+    altura_fixa = (altura_issqn + f.LINHA * (2 if fed["pis_cofins"] else 1) + f.LINHA * 4
+                   + f.LINHA_ID * 2 + 0.39)
+    largura_texto = larg - 0.20
+    descricao = s["descricao"]
+    if len(descricao) > 1300:
+        descricao = descricao[:1297] + "..."
+    linhas_desc = f.quebrar(descricao, largura_texto)
+    compl = d["complementares"]
+    if len(compl) > 2000:
+        compl = compl[:1997] + "..."
+    linhas_compl = (f.quebrar(compl, largura_texto) if compl else []) + \
+        f.quebrar(d["totais_tributos"], largura_texto)
+    livre = base - topo_descricao - altura_fixa
+    altura_compl = max(1.20, len(linhas_compl) * f.ENTRELINHA + 0.20)
+    cabem = max(1, int((livre - altura_compl - 0.45) / f.ENTRELINHA))
+    if len(linhas_desc) > cabem:
+        linhas_desc = linhas_desc[:cabem]
+        linhas_desc[-1] = f.cabe(linhas_desc[-1] + " ...", largura_texto)
+    altura_desc = max(2.0, 0.45 + len(linhas_desc) * f.ENTRELINHA + 0.15)
+    f.texto(x0 + 0.08, topo + 0.24, "Descrição do Serviço", "Helvetica-Bold", 6)
+    for i, linha in enumerate(linhas_desc):
+        f.texto(x0 + 0.08, topo + 0.55 + i * f.ENTRELINHA, linha)
+    topo += altura_desc
+
+    # Tributação municipal (2.1.8)
+    if issqn is None:
+        topo = f.bloco_suprimido(topo, "TRIBUTAÇÃO MUNICIPAL (ISSQN) - OPERAÇÃO NÃO SUJEITA AO ISSQN")
+    else:
+        f.linha_h(topo)
+        f.titulo_bloco(topo, "Tributação Municipal (ISSQN)")
+        f.celula(topo, 1, "Tipo de Tributação do ISSQN", issqn["tributacao"])
+        f.celula(topo, 2, "Município / Sigla UF / País da Incidência do ISSQN", issqn["incidencia"],
+                 colunas=2)
+        topo += f.LINHA
+        opcionais = (
+            (("Regime Especial de Tributação do ISSQN", "regime_especial"),
+             ("Tipo de Imunidade do ISSQN", "imunidade"),
+             ("Suspensão da Exigibilidade do ISSQN", "suspensao"),
+             ("Número Processo Suspensão", "processo")),
+            (("Benefício Municipal", "beneficio"), ("Cálculo do BM", "calculo_bm"),
+             ("Total Deduções/Reduções", "deducoes"),
+             ("Desconto Incondicionado", "desconto_incond")),
+        )
+        for linha in opcionais:  # nota 5: a linha some quando não há nenhum dado nela
+            if any(issqn[chave] != "-" for _, chave in linha):
+                for col, (rotulo, chave) in enumerate(linha):
+                    f.celula(topo, col, rotulo, issqn[chave])
+                topo += f.LINHA
+        for col, (rotulo, chave) in enumerate((("BC ISSQN", "bc"), ("Alíquota Aplicada", "aliquota"),
+                                               ("Retenção do ISSQN", "retencao"),
+                                               ("ISSQN Apurado", "issqn"))):
+            f.celula(topo, col, rotulo, issqn[chave])
+        topo += f.LINHA
+
+    # Tributação federal (2.1.9)
+    f.linha_h(topo)
+    f.titulo_bloco(topo, "Tributação Federal (Exceto CBS)")
+    f.celula(topo, 1, "IRRF", fed["irrf"])
+    f.celula(topo, 2, "Contribuição Previdenciária - Retida", fed["cp"])
+    f.celula(topo, 3, "Contribuições Sociais - Retidas", fed["contrib_retidas"])
+    topo += f.LINHA
+    if fed["pis_cofins"]:
+        f.celula(topo, 0, "PIS - Débito Apuração Própria", fed["pis"])
+        f.celula(topo, 1, "COFINS - Débito Apuração Própria", fed["cofins"])
+        f.celula(topo, 2, "Descrição Contrib. Sociais - Retidas", fed["descricao_contrib"], colunas=2)
+        topo += f.LINHA
+
+    # Tributação IBS/CBS (2.1.10)
+    b = d["ibscbs"]
+    f.linha_h(topo)
+    f.titulo_bloco(topo, "Tributação IBS / CBS")
+    f.celula(topo, 1, "CST / cClassTrib", b["cst"])
+    f.celula(topo, 2, "Indicador de Operação / Código IBGE Incidência / Município Incidência / "
+                      "Sigla UF", b["operacao"], colunas=2)
+    topo += f.LINHA
+    for linha in (
+        (("Exclusões e Reduções da Base de Cálculo", "exclusoes"),
+         ("Base de Cálculo Após Exclusões e Reduções", "bc"),
+         ("Red. Alíquota IBS UF / IBS Mun / CBS", "red_aliquota"),
+         ("Alíquota - IBS UF / IBS Mun", "aliquota_ibs")),
+        (("Alíq. Efetiva Municipal - IBS", "efetiva_mun"), ("Valor Apurado Municipal - IBS", "valor_mun"),
+         ("Alíq. Efetiva Estadual - IBS", "efetiva_uf"), ("Valor Apurado Estadual - IBS", "valor_uf")),
+        (("Valor Total Apurado - IBS", "valor_ibs"), ("Alíquota - CBS", "aliquota_cbs"),
+         ("Alíquota Efetiva - CBS", "efetiva_cbs"), ("Valor Total Apurado - CBS", "valor_cbs")),
+    ):
+        for col, (rotulo, chave) in enumerate(linha):
+            f.celula(topo, col, rotulo, b[chave])
+        topo += f.LINHA
+
+    # Valor total da NFS-e (2.1.11)
+    t = d["totais"]
+    f.linha_h(topo)
+    f.titulo_bloco(topo, "Valor Total da NFS-e", altura=f.LINHA_ID)
+    f.celula(topo, 1, "VALOR DA OPERAÇÃO / SERVIÇO", t["servico"], altura=f.LINHA_ID, rotulo_id=True)
+    f.celula(topo, 2, "Desconto Incondicionado", t["desconto_incond"], altura=f.LINHA_ID)
+    f.celula(topo, 3, "Desconto Condicionado", t["desconto_cond"], altura=f.LINHA_ID)
+    topo += f.LINHA_ID
+    f.celula(topo, 0, "Total das Retenções (ISSQN / Federais)", t["retencoes"], altura=f.LINHA_ID)
+    f.celula(topo, 1, "VALOR LÍQUIDO DA NFS-E", t["liquido"], altura=f.LINHA_ID, rotulo_id=True)
+    f.celula(topo, 2, "Total do IBS/CBS", t["ibscbs"], altura=f.LINHA_ID)
+    f.celula(topo, 3, "VALOR LÍQUIDO DA NFS-E + IBS/CBS", t["liquido_ibscbs"], altura=f.LINHA_ID,
+             rotulo_id=True, cinza=True)
+    topo += f.LINHA_ID
+
+    # Informações complementares (2.1.12) até o fim da página (sem o canhoto opcional)
+    f.linha_h(topo)
+    f.caixa(x0, topo, larg, 0.39, cinza=True)
+    f.texto(x0 + 0.08, topo + 0.29, "INFORMAÇÕES COMPLEMENTARES", "Helvetica-Bold", 7)
+    topo += 0.39
+    f.linha_h(topo)
+    for i, linha in enumerate(linhas_compl):
+        f.texto(x0 + 0.08, topo + 0.32 + i * f.ENTRELINHA, linha)
+
+    # Borda da página (1 pt)
+    c.setLineWidth(1)
+    c.setStrokeGray(0)
+    c.rect(x0 * cm, f.y(base), larg * cm, (base - 0.30) * cm, stroke=1, fill=0)
+
+    # Marca d'água de cancelada/substituída (2.5.1 e 2.5.2): diagonal, 50 pt ou mais, cinza K35
+    if marca:
+        c.saveState()
+        c.setFillGray(0.65)
+        c.setFillAlpha(0.45)  # transparente, para não esconder os dados por baixo
+        c.setFont("Helvetica", 90)
+        c.translate(10.5 * cm, 14.85 * cm)
+        c.rotate(55)
+        c.drawCentredString(0, -30, MARCAS_DANFSE.get(marca, marca.upper()))
+        c.restoreState()
+
+    c.showPage()
+    c.save()
+
+
+def gerar_danfse(caminho_xml: Path, destino: Path | None = None, marca: str | None = None,
+                 consultar_municipio=None) -> Path:
+    """Gera NFSe_<chave>.pdf ao lado do nfse.xml (ou em 'destino') e devolve o caminho."""
+    d = dados_danfse(Path(caminho_xml).read_bytes(), consultar_municipio)
+    if destino is None:
+        destino = Path(caminho_xml).parent / f"NFSe_{d['chave']}.pdf"
+    temporario = destino.with_name(destino.name + ".tmp")
+    try:
+        desenhar_danfse(d, temporario, marca)
+        os.replace(temporario, destino)
+    finally:
+        temporario.unlink(missing_ok=True)
+    return destino
+
+
+# --------------------------------------------------------------------------- #
 # Perguntas interativas (usadas nos assistentes de cadastro)
 # --------------------------------------------------------------------------- #
 
@@ -1386,15 +2184,70 @@ def cmd_emitir(args) -> None:
             m = re.search(r"<nNFSe>(\d+)</nNFSe>", nfse_xml)
             ok(f"NFS-e número {m.group(1) if m else '?'} salva em nfse.xml")
 
-    passo(6, "PDF (DANFSe)")
-    # A API de geração do DANFSe foi suspensa em 03/08/2026 (NT 008 SE/CGNFS-e v1.02).
-    print("      O PDF não é mais gerado pela Receita via API. Baixe pelo portal:")
-    print(f"      {amb['portal']}  >  Notas emitidas  >  PDF")
+    passo(6, "Gerando o PDF (DANFSe)")
+    # A API de geração do DANFSe foi suspensa em 03/08/2026 (NT 008 SE/CGNFS-e v1.02):
+    # o PDF é montado aqui, a partir do XML da NFS-e.
+    if (saida / "nfse.xml").exists():
+        try:
+            ok(f"PDF salvo em {gerar_danfse(saida / 'nfse.xml')}")
+        except Exception as exc:  # a nota já foi emitida: falha no PDF não pode derrubar nada
+            aviso(f"Não consegui gerar o PDF ({exc}). A nota foi emitida normalmente; "
+                  f"tente de novo com: ./emitir.sh danfse \"{saida}\"")
+    else:
+        aviso("A Sefin não devolveu o XML da NFS-e, então o PDF não foi gerado. "
+              f"Baixe o XML ou o PDF pelo portal: {amb['portal']}")
 
     print("\n" + "=" * 72)
     print(f" Concluído. Arquivos em: {saida}")
     print(f" Portal para conferir: {amb['portal']}")
     print("=" * 72)
+
+
+# --------------------------------------------------------------------------- #
+# PDF de notas já emitidas (./emitir.sh danfse)
+# --------------------------------------------------------------------------- #
+
+def localizar_nfse_xml(alvo: str, dados: Path) -> Path:
+    """Aceita o nfse.xml, a pasta da nota ou só o nome da pasta (procurado em dados/saida)."""
+    caminho = Path(alvo).expanduser()
+    if caminho.is_dir():
+        caminho = caminho / "nfse.xml"
+    if caminho.is_file():
+        return caminho.resolve()
+    if not caminho.exists() and len(Path(alvo).parts) == 1:
+        achados = sorted((dados / "saida").glob(f"*/{alvo}/nfse.xml"))
+        if len(achados) == 1:
+            return achados[0]
+        if len(achados) > 1:
+            falha(f"Há mais de uma nota com a pasta {alvo!r}: "
+                  + ", ".join(str(a.parent) for a in achados) + ". Informe o caminho completo.")
+    falha(f"Não encontrei o XML da NFS-e em {alvo!r}. Informe a pasta da nota "
+          "(ex.: dados/saida/homologacao/2026-12-10_DPS5_cliente) ou o arquivo nfse.xml.")
+    raise AssertionError  # falha() encerra
+
+
+def cmd_danfse(args) -> None:
+    dados = pasta_dados(args)
+    if args.todas:
+        xmls = sorted((dados / "saida").glob("*/*/nfse.xml"))
+        if not xmls:
+            falha(f"Nenhuma nota emitida encontrada em {dados / 'saida'}.")
+    elif args.notas:
+        xmls = [localizar_nfse_xml(alvo, dados) for alvo in args.notas]
+    else:
+        falha("Informe a pasta da nota (ou o nfse.xml), por exemplo:\n"
+              "  ./emitir.sh danfse dados/saida/homologacao/2026-12-10_DPS5_cliente\n"
+              "  ou ./emitir.sh danfse --todas")
+    marca = "cancelada" if args.cancelada else "substituida" if args.substituida else None
+    erros = 0
+    for xml in xmls:
+        try:
+            ok(f"PDF salvo em {gerar_danfse(xml, marca=marca)}")
+        except (OSError, ValueError, RuntimeError, etree.XMLSyntaxError) as exc:
+            erros += 1
+            aviso(f"{xml}: não consegui gerar o PDF ({exc})")
+    if erros:
+        sys.exit(1)
 
 
 # --------------------------------------------------------------------------- #
@@ -1406,7 +2259,7 @@ def pasta_dados(args) -> Path:
     return Path(escolhida).expanduser().resolve() if escolhida else PASTA / "dados"
 
 
-COMANDOS = ("emitir", "configurar", "tomador", "tomadores", "guardar-senha", "verificar")
+COMANDOS = ("emitir", "configurar", "tomador", "tomadores", "guardar-senha", "verificar", "danfse")
 
 
 def criar_parser() -> argparse.ArgumentParser:
@@ -1424,6 +2277,7 @@ def criar_parser() -> argparse.ArgumentParser:
             "  ./emitir.sh tomador               cadastra um cliente\n"
             "  ./emitir.sh                       emite em homologação (teste)\n"
             "  ./emitir.sh --producao --tomador cliente-exemplo --mes 11/2026\n"
+            "  ./emitir.sh danfse dados/saida/homologacao/<pasta>   gera o PDF de uma nota\n"
             "\nAjuda de cada comando: ./emitir.sh <comando> --help"
         ),
     )
@@ -1450,6 +2304,14 @@ def criar_parser() -> argparse.ArgumentParser:
                     help="guarda a senha do certificado no cofre do sistema").set_defaults(func=cmd_guardar_senha)
     subs.add_parser("verificar", parents=[comum],
                     help="confere cadastros e certificado sem enviar nada").set_defaults(func=cmd_verificar)
+    d = subs.add_parser("danfse", parents=[comum], help="gera o PDF (DANFSe) de notas já emitidas")
+    d.add_argument("notas", nargs="*", metavar="NOTA",
+                   help="pasta da nota em dados/saida (ou o nome dela) ou o arquivo nfse.xml")
+    d.add_argument("--todas", action="store_true", help="gera o PDF de todas as notas em dados/saida")
+    marca = d.add_mutually_exclusive_group()
+    marca.add_argument("--cancelada", action="store_true", help="marca d'água CANCELADA")
+    marca.add_argument("--substituida", action="store_true", help="marca d'água SUBSTITUÍDA")
+    d.set_defaults(func=cmd_danfse)
     return ap
 
 

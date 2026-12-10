@@ -188,6 +188,135 @@ class TestLinhaDeComando(unittest.TestCase):
         self.assertIs(args.func, m.cmd_tomador)
         self.assertEqual(args.apelido, "cliente-x")
 
+    def test_comando_danfse(self):
+        args = m.criar_parser().parse_args(m.preparar_argv(["danfse", "pasta-da-nota", "--cancelada"]))
+        self.assertIs(args.func, m.cmd_danfse)
+        self.assertEqual((args.notas, args.cancelada, args.todas), (["pasta-da-nota"], True, False))
+
+
+NFSE_FICTICIA = RAIZ / "tests" / "nfse_ficticia.xml"
+CHAVE_FICTICIA = "35503082211222333000181000000000004226111234567890"
+
+
+def sem_internet(codigo):
+    """Substitui a consulta ao IBGE nos testes."""
+    return {"3304557": "Rio de Janeiro"}.get(codigo)
+
+
+def textos_do_pdf(pdf: bytes) -> list:
+    """Textos desenhados no PDF (o reportlab grava sem compressão, em WinAnsi)."""
+    import re
+
+    def decodificar(bruto: bytes) -> str:
+        bruto = re.sub(rb"\\([0-7]{3})", lambda g: bytes([int(g.group(1), 8)]), bruto)
+        bruto = re.sub(rb"\\(.)", rb"\1", bruto)
+        return bruto.decode("cp1252")
+
+    return [decodificar(t) for t in re.findall(rb"\(((?:[^()\\]|\\.)*)\) Tj", pdf)]
+
+
+class TestDanfse(unittest.TestCase):
+    def setUp(self):
+        import tempfile
+        self.pasta = Path(tempfile.mkdtemp())
+        self.xml = self.pasta / "nfse.xml"
+        self.xml.write_bytes(NFSE_FICTICIA.read_bytes())
+
+    def tearDown(self):
+        import shutil
+        shutil.rmtree(self.pasta, ignore_errors=True)
+
+    def gerar(self, xml=None, **kwargs):
+        pdf = m.gerar_danfse(xml or self.xml, consultar_municipio=sem_internet, **kwargs)
+        return pdf, pdf.read_bytes()
+
+    def test_pdf_de_uma_pagina_com_os_campos_principais(self):
+        pdf, conteudo = self.gerar()
+        self.assertEqual(pdf, self.pasta / f"NFSe_{CHAVE_FICTICIA}.pdf")
+        self.assertTrue(conteudo.startswith(b"%PDF"))
+        import re
+        self.assertEqual(len(re.findall(rb"/Type /Page\b(?!s)", conteudo)), 1)
+        textos = textos_do_pdf(conteudo)
+        for esperado in (
+            "DANFSe v2.0", "Documento Auxiliar da NFS-e", "NFS-e SEM VALIDADE JURÍDICA",
+            CHAVE_FICTICIA, "42", "05/11/2026", "05/11/2026 10:20:30", "NFS-e Gerada", "Prestador",
+            "NFS-e regular", "11.222.333/0001-81", "EMPRESA FICTICIA DE TESTES LTDA",
+            "São Paulo / SP", "3550308 / 01.001-000", "123.456.789-09", "FULANO DE TAL FICTICIO",
+            "Rio de Janeiro / RJ", "3304557 / 20.040-002",
+            "O DESTINATÁRIO É O PRÓPRIO TOMADOR/ADQUIRENTE DA OPERAÇÃO",
+            "INTERMEDIÁRIO DA OPERAÇÃO NÃO IDENTIFICADO NA NFS-e",
+            "01.07.01 / 003", "1.1508.00.00", "São Paulo / SP / -",
+            "Suporte técnico em informática", "Retido pelo Tomador", "R$ 2.500,00", "R$ 2.450,00",
+            "R$ 50,00", "2,00%", "R$ 16,25", "R$ 75,00", "PIS/COFINS Não Retidos",
+        ):
+            self.assertIn(esperado, textos, esperado)
+        juntos = "\n".join(textos)
+        self.assertIn("PRESTAÇÃO DE SERVIÇOS DE SUPORTE TÉCNICO", juntos)
+        self.assertIn("Inf. Cont.: Contrato 2026/07", juntos)
+        self.assertIn("Totais Aproximados dos Tributos cfe. Lei nº 12.741/2012: Federais: 6,15%; "
+                      "Estaduais: 0,00%; Municipais: 2,00%", juntos)
+        self.assertNotIn("CANCELADA", textos)
+
+    def test_producao_nao_tem_aviso_de_homologacao(self):
+        xml = self.xml.read_text(encoding="utf-8").replace("<tpAmb>2</tpAmb>", "<tpAmb>1</tpAmb>")
+        self.xml.write_text(xml, encoding="utf-8")
+        _, conteudo = self.gerar()
+        textos = textos_do_pdf(conteudo)
+        self.assertNotIn("NFS-e SEM VALIDADE JURÍDICA", textos)
+        self.assertIn("Tipo de Ambiente: Produção", textos)
+
+    def test_marca_dagua_de_cancelada_e_substituida(self):
+        _, conteudo = self.gerar(marca="cancelada")
+        self.assertIn("CANCELADA", textos_do_pdf(conteudo))
+        _, conteudo = self.gerar(marca="substituida")
+        self.assertIn("SUBSTITUÍDA", textos_do_pdf(conteudo))
+
+    def test_blocos_sem_tomador(self):
+        raiz = etree.fromstring(self.xml.read_bytes())
+        toma = raiz.find(f".//{{{m.NS}}}toma")
+        toma.getparent().remove(toma)
+        d = m.dados_danfse(etree.tostring(raiz), sem_internet)
+        self.assertEqual(d["tomador"], "TOMADOR/ADQUIRENTE DA OPERAÇÃO NÃO IDENTIFICADO NA NFS-e")
+        self.assertEqual(d["destinatario"], "DESTINATÁRIO DA OPERAÇÃO NÃO IDENTIFICADO NA NFS-e")
+
+    def test_sem_inddest_o_destinatario_nao_e_presumido(self):
+        xml = self.xml.read_text(encoding="utf-8").replace("<indDest>0</indDest>", "")
+        d = m.dados_danfse(xml.encode("utf-8"), sem_internet)
+        self.assertEqual(d["destinatario"], "DESTINATÁRIO DA OPERAÇÃO NÃO IDENTIFICADO NA NFS-e")
+
+    def test_pis_cofins_retidos_vao_para_contribuicoes_retidas(self):
+        xml = self.xml.read_text(encoding="utf-8").replace(
+            "<tpRetPisCofins>2</tpRetPisCofins>", "<tpRetPisCofins>1</tpRetPisCofins>")
+        d = m.dados_danfse(xml.encode("utf-8"), sem_internet)
+        self.assertEqual(d["federal"]["contrib_retidas"], "R$ 91,25")
+        self.assertEqual((d["federal"]["pis"], d["federal"]["cofins"]), ("R$ 0,00", "R$ 0,00"))
+
+    def test_pis_cofins_proprios_somem_a_partir_de_2027(self):
+        xml = self.xml.read_text(encoding="utf-8").replace("<dCompet>2026-11-05</dCompet>",
+                                                           "<dCompet>2027-01-05</dCompet>")
+        self.assertFalse(m.dados_danfse(xml.encode("utf-8"), sem_internet)["federal"]["pis_cofins"])
+
+    def test_descricao_longa_continua_em_uma_pagina(self):
+        xml = self.xml.read_text(encoding="utf-8").replace(
+            "MÊS DE REFERÊNCIA: OUTUBRO/2026.", "TEXTO LONGO " * 160)
+        self.xml.write_text(xml, encoding="utf-8")
+        import re
+        _, conteudo = self.gerar()
+        self.assertEqual(len(re.findall(rb"/Type /Page\b(?!s)", conteudo)), 1)
+
+    def test_comando_danfse_aceita_a_pasta_da_nota(self):
+        import contextlib
+        import io
+        from unittest import mock
+        with mock.patch.object(m, "consultar_municipio_ibge", sem_internet), \
+                contextlib.redirect_stdout(io.StringIO()):
+            m.main(["danfse", str(self.pasta), "--dados", str(self.pasta)])
+        self.assertTrue((self.pasta / f"NFSe_{CHAVE_FICTICIA}.pdf").exists())
+
+    def test_xml_que_nao_e_nfse(self):
+        with self.assertRaises(ValueError):
+            m.dados_danfse(b"<DPS xmlns='http://www.sped.fazenda.gov.br/nfse'/>", sem_internet)
+
 
 if __name__ == "__main__":
     unittest.main()
